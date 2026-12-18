@@ -188,3 +188,61 @@ input, textarea {
   z-index: 60;
   font-size: 0.9rem;
 }
+.interests-bar {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.hashtag-form {
+  display: flex;
+  gap: 8px;
+}
+
+.hashtag-form input {
+  margin-bottom: 0;
+}
+
+.tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.tag-pill {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.82rem;
+}
+
+.tag-pill.active {
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.grid-tile {
+  cursor: pointer;
+}
+
+.post-modal-card {
+  max-width: 540px;
+}
+
+.post-modal-body {
+  overflow-y: auto;
+}
+
+.owner-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.modal-comments {
+  margin-top: 12px;
+}
