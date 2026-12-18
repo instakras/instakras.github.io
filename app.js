@@ -77,33 +77,72 @@ document.querySelectorAll(".chip").forEach((chip) => {
   });
 });
 
-// Create post
-document.getElementById("openCreateBtn").addEventListener("click", () => openModal("createModal"));
-
 document.getElementById("createPostForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!currentUser) return;
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+
+  const { data: { session } } = await supabase.auth.getSession();
+  currentUser = session?.user || null;
+  if (!currentUser) {
+    toast("انتهت الجلسة، أعد تسجيل الدخول");
+    return;
+  }
 
   const file = document.getElementById("postFileInput").files[0];
   let imageUrl = document.getElementById("postImageUrl").value.trim() || null;
   const caption = document.getElementById("postCaption").value.trim();
 
-  if (file) {
-    const ext = file.name.split(".").pop() || "jpg";
-    const path = `${currentUser.id}/${Date.now()}.${ext}`;
-    const { error: upErr } = await supabase.storage.from("posts-media").upload(path, file);
-    if (upErr) return toast("فشل رفع الصورة: " + upErr.message);
-    const { data: pub } = supabase.storage.from("posts-media").getPublicUrl(path);
-    imageUrl = pub.publicUrl;
+  if (!file && !imageUrl && !caption) {
+    toast("أضف صورة أو وصفاً للنشر");
+    return;
   }
 
-  const { error } = await supabase.from("posts").insert({
-    user_id: currentUser.id,
-    caption,
-    image_url: imageUrl
-  });
+  try {
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "جاري النشر...";
+    }
 
-  if (error) return toast("فشل النشر: " + error.message);
+    if (file) {
+      const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+      const path = `${currentUser.id}/${Date.now()}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from("posts-media")
+        .upload(path, file, { contentType: file.type || "image/jpeg", upsert: false });
+
+      if (upErr) {
+        toast("فشل رفع الصورة: " + upErr.message);
+        return;
+      }
+
+      const { data: pub } = supabase.storage.from("posts-media").getPublicUrl(path);
+      imageUrl = pub.publicUrl;
+    }
+
+    const { error } = await supabase.from("posts").insert({
+      user_id: currentUser.id,
+      caption,
+      image_url: imageUrl
+    });
+
+    if (error) {
+      toast("فشل النشر: " + error.message);
+      return;
+    }
+
+    e.target.reset();
+    closeModal("createModal");
+    toast("تم نشر المنشور");
+    await loadFeed();
+  } catch (err) {
+    toast("خطأ غير متوقع: " + (err?.message || err));
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "نشر";
+    }
+  }
+});
 
   e.target.reset();
   closeModal("createModal");
