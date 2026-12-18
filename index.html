@@ -27,13 +27,23 @@
 
     <main class="container">
       <!-- Feed Tab -->
-      <section id="tab-feed" class="tab-panel active">
-        <div class="feed-switcher">
-          <button class="chip active" data-feed="all">الكل</button>
-          <button class="chip" data-feed="following">المتابَعون</button>
-        </div>
-        <div id="feedList" class="feed-list"></div>
-      </section>
+<section id="tab-feed" class="tab-panel active">
+  <div class="feed-switcher">
+    <button class="chip active" data-feed="all">الكل</button>
+    <button class="chip" data-feed="following">المتابَعون</button>
+    <button class="chip" data-feed="interests">اهتماماتي</button>
+  </div>
+
+  <div id="interestsBar" class="interests-bar hidden">
+    <form id="addHashtagForm" class="hashtag-form">
+      <input id="hashtagInput" type="text" placeholder="أضف هاشتاغ مفضل مثل #تصميم" />
+      <button class="btn-outline" type="submit">حفظ</button>
+    </form>
+    <div id="favoriteTagsList" class="tags-row"></div>
+  </div>
+
+  <div id="feedList" class="feed-list"></div>
+</section>
 
       <!-- Explore Tab -->
       <section id="tab-explore" class="tab-panel">
