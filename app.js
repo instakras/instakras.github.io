@@ -49,6 +49,20 @@ function closeModal(id) {
   document.getElementById(id)?.classList.add("hidden");
 }
 
+function updateAuthUI() {
+  const openAuthBtn = document.getElementById("openAuthBtn");
+  const logoutBtn = document.getElementById("logoutBtn");
+  openAuthBtn?.classList.toggle("hidden", Boolean(currentUser));
+  logoutBtn?.classList.toggle("hidden", !currentUser);
+}
+
+function requireAuth() {
+  if (currentUser) return true;
+  toast("سجّل الدخول أولاً");
+  openModal("authModal");
+  return false;
+}
+
 function extractTags(text) {
   const matches = String(text || "").match(/#[\p{L}\p{N}_]+/gu) || [];
   return [...new Set(matches.map((t) => t.toLowerCase()))];
@@ -83,15 +97,53 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
 
 // Topbar actions
 document.getElementById("openCreateBtn")?.addEventListener("click", () => {
-  if (!currentUser) return toast("سجّل الدخول أولاً");
+  if (!requireAuth()) return;
   openModal("createModal");
+});
+
+document.getElementById("openAuthBtn")?.addEventListener("click", () => {
+  openModal("authModal");
 });
 
 document.getElementById("logoutBtn")?.addEventListener("click", async () => {
   await supabase.auth.signOut();
   currentUser = null;
+  updateAuthUI();
   toast("تم تسجيل الخروج");
   await initApp();
+});
+
+// Auth form (Login & Signup)
+document.getElementById("authForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = document.getElementById("authEmail").value.trim();
+  const password = document.getElementById("authPassword").value;
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) return toast("فشل الدخول: " + error.message);
+  currentUser = data.user;
+  updateAuthUI();
+  closeModal("authModal");
+  toast("تم تسجيل الدخول");
+  await initApp();
+});
+
+document.getElementById("signupBtn")?.addEventListener("click", async () => {
+  const email = document.getElementById("authEmail").value.trim();
+  const password = document.getElementById("authPassword").value;
+  if (!email || password.length < 6) {
+    return toast("أدخل بريداً صحيحاً وكلمة مرور 6 أحرف على الأقل");
+  }
+  const { data, error } = await supabase.auth.signUp({ email, password });
+  if (error) return toast("تعذر إنشاء الحساب: " + error.message);
+  if (data.session) {
+    currentUser = data.user;
+    updateAuthUI();
+    closeModal("authModal");
+    toast("تم إنشاء الحساب وتسجيل الدخول");
+    await initApp();
+  } else {
+    toast("تم إرسال رابط التأكيد إلى بريدك الإلكتروني");
+  }
 });
 
 // Feed chips
@@ -157,7 +209,7 @@ function renderFavoriteTags() {
   box.querySelectorAll(".tag-pill").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const tag = btn.dataset.tag;
-      if (!currentUser) return;
+      if (!requireAuth()) return;
       if (activeTagFilter === tag) {
         activeTagFilter = null;
         renderFavoriteTags();
@@ -180,7 +232,7 @@ function renderFavoriteTags() {
 
 document.getElementById("addHashtagForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!currentUser) return toast("سجّل الدخول أولاً");
+  if (!requireAuth()) return;
   const input = document.getElementById("hashtagInput");
   let tag = (input?.value || "").trim().toLowerCase();
   if (!tag) return;
@@ -206,10 +258,8 @@ document.getElementById("createPostForm")?.addEventListener("submit", async (e) 
 
   const { data: { session } } = await supabase.auth.getSession();
   currentUser = session?.user || null;
-  if (!currentUser) {
-    toast("انتهت الجلسة، أعد تسجيل الدخول");
-    return;
-  }
+  updateAuthUI();
+  if (!requireAuth()) return;
 
   const file = document.getElementById("postFileInput").files[0];
   let imageUrl = document.getElementById("postImageUrl").value.trim() || null;
@@ -376,7 +426,7 @@ async function loadFeed() {
 
   list.querySelectorAll(".like-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!currentUser) return toast("سجّل الدخول أولاً");
+      if (!requireAuth()) return;
       const pid = btn.dataset.pid;
       if (likedByMe.has(pid)) {
         await supabase.from("likes").delete().eq("post_id", pid).eq("user_id", currentUser.id);
@@ -389,7 +439,7 @@ async function loadFeed() {
 
   list.querySelectorAll(".save-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!currentUser) return toast("سجّل الدخول أولاً");
+      if (!requireAuth()) return;
       const pid = btn.dataset.pid;
       if (savedSet.has(pid)) {
         await supabase.from("saved_posts").delete().eq("post_id", pid).eq("user_id", currentUser.id);
@@ -425,7 +475,7 @@ async function openCommentsModal(postId) {
 
 document.getElementById("commentForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!currentUser || !activeCommentsPostId) return toast("سجّل الدخول أولاً");
+  if (!activeCommentsPostId || !requireAuth()) return;
   const input = document.getElementById("commentInput");
   const body = input.value.trim();
   if (!body) return;
@@ -469,7 +519,11 @@ async function loadProfile() {
   if (!header || !grid) return;
 
   if (!currentUser) {
-    header.innerHTML = `<p class="muted">سجّل الدخول لعرض ملفك الشخصي.</p>`;
+    header.innerHTML = `
+      <p class="muted">سجّل الدخول لعرض ملفك الشخصي.</p>
+      <button type="button" class="btn-primary" id="profileLoginBtn">تسجيل الدخول</button>
+    `;
+    document.getElementById("profileLoginBtn")?.addEventListener("click", () => openModal("authModal"));
     grid.innerHTML = "";
     return;
   }
@@ -519,7 +573,7 @@ async function loadProfile() {
 
 document.getElementById("profileForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!currentUser) return;
+  if (!requireAuth()) return;
   const full_name = document.getElementById("editName").value.trim();
   const username = document.getElementById("editUsername").value.trim();
   const bio = document.getElementById("editBio").value.trim();
@@ -540,40 +594,4 @@ async function openPostDetail(postId) {
   const [{ data: post }, { data: likes }, { data: comments }] = await Promise.all([
     supabase
       .from("posts")
-      .select("id, user_id, caption, image_url, created_at, profiles(full_name, username, avatar_url)")
-      .eq("id", postId)
-      .single(),
-    supabase.from("likes").select("user_id").eq("post_id", postId),
-    supabase
-      .from("comments")
-      .select("id, body, created_at, profiles(username, full_name)")
-      .eq("post_id", postId)
-      .order("created_at", { ascending: true })
-  ]);
-
-  if (!post) return toast("المنشور غير متاح");
-
-  const isOwner = Boolean(currentUser && post.user_id === currentUser.id);
-  const isLiked = Boolean(currentUser && (likes || []).some((l) => l.user_id === currentUser.id));
-  const shareUrl = `${SITE_URL}/?post=${post.id}`;
-
-  document.getElementById("postModalTitle").textContent = `@${post.profiles?.username || "منشور"}`;
-  document.getElementById("postModalBody").innerHTML = `
-    <div class="post-head" style="padding:0 0 10px;">
-      <div class="post-author">
-        <img class="avatar-sm" src="${esc(post.profiles?.avatar_url || "")}" alt="" />
-        <div>
-          <div style="font-weight:700;">${esc(post.profiles?.full_name || "مستخدم")}</div>
-          <div class="muted">@${esc(post.profiles?.username || "")}</div>
-        </div>
-      </div>
-      ${isOwner ? `
-        <div class="owner-actions">
-          <button type="button" class="btn-outline" id="modalEditBtn">تعديل</button>
-          <button type="button" class="btn-ghost" id="modalDeleteBtn">حذف</button>
-        </div>` : ""}
-    </div>
-    ${post.image_url ? `<img class="post-media" src="${esc(post.image_url)}" alt="" style="border-radius:12px;" />` : ""}
-    <div class="post-actions" style="padding:10px 0 4px;">
-      <div class="post-actions-left">
-        <button type="button" class="action-btn ${isLiked ? "liked" : ""}" id="modalLikeBtn">♥ ${(likes || []).length}</button
+ 
