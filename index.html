@@ -4,251 +4,127 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Instacras</title>
-  <style>
-    :root {
-      --bg: #0f1115;
-      --card: #181b22;
-      --text: #f3f4f6;
-      --muted: #9ca3af;
-      --accent: #22c55e;
-      --border: #2a2f3a;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
-      display: grid;
-      place-items: center;
-      padding: 20px;
-    }
-    .box {
-      width: 100%;
-      max-width: 520px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 24px;
-    }
-    h1 { margin: 0 0 8px; font-size: 1.5rem; }
-    p { margin: 0 0 16px; color: var(--muted); line-height: 1.6; }
-    button {
-      border: 0;
-      border-radius: 10px;
-      padding: 12px 16px;
-      font-size: 1rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .btn-google {
-      width: 100%;
-      background: #fff;
-      color: #111827;
-    }
-    .btn-secondary {
-      background: #262b36;
-      color: var(--text);
-    }
-    .btn-primary {
-      background: var(--accent);
-      color: #052e16;
-    }
-    .row {
-      display: flex;
-      gap: 12px;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 16px;
-    }
-    .user-info {
-      display: flex;
-      gap: 12px;
-      align-items: center;
-    }
-    .user-info img {
-      width: 44px;
-      height: 44px;
-      border-radius: 50%;
-      object-fit: cover;
-      background: #262b36;
-    }
-    textarea, input {
-      width: 100%;
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
-      margin-bottom: 10px;
-      font-family: inherit;
-    }
-    .post {
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px;
-      margin-top: 12px;
-      background: #13161c;
-    }
-    .status {
-      margin-top: 12px;
-      font-size: 0.9rem;
-      color: #86efac;
-      white-space: pre-wrap;
-    }
-    .hidden { display: none; }
-  </style>
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="box">
-    <h1>Instacras</h1>
-    <p>تسجيل الدخول عبر Google باستخدام Supabase.</p>
-
-    <div id="loggedOutView">
+  <div id="authScreen" class="auth-screen">
+    <div class="auth-card">
+      <div class="brand-logo">Instacras</div>
+      <p class="auth-sub">شارك صورك وتفاعل مع المتابعين عبر حساب Google.</p>
       <button id="loginGoogleBtn" class="btn-google">تسجيل الدخول عبر Google</button>
+      <div id="authStatus" class="status-msg"></div>
     </div>
-
-    <div id="loggedInView" class="hidden">
-      <div class="row">
-        <div class="user-info">
-          <img id="userAvatar" alt="Avatar" />
-          <div>
-            <div id="userName" style="font-weight:700;"></div>
-            <div id="userEmail" style="font-size:0.85rem;color:var(--muted);"></div>
-          </div>
-        </div>
-        <button id="logoutBtn" class="btn-secondary">خروج</button>
-      </div>
-
-      <form id="postForm">
-        <textarea id="captionInput" rows="3" placeholder="اكتب منشوراً جديداً..." required></textarea>
-        <input id="imageUrlInput" type="url" placeholder="رابط صورة اختياري (https://...)" />
-        <button type="submit" class="btn-primary">نشر</button>
-      </form>
-
-      <div id="postsList"></div>
-    </div>
-
-    <div id="status" class="status"></div>
   </div>
 
-  <script type="module">
-    import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+  <div id="appShell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="brand-logo">Instacras</div>
+      <div class="topbar-actions">
+        <button id="openCreateBtn" class="icon-btn" title="منشور جديد">＋</button>
+        <button id="logoutBtn" class="btn-ghost">خروج</button>
+      </div>
+    </header>
 
-    const SUPABASE_URL = "https://ucdadyhxdvlhnujzmzpv.supabase.co";
-    const SUPABASE_ANON_KEY = "sb_publishable_AaxMyLmOJRllADop06GUBw_zHZBQvb1";
-    const SITE_URL = "https://instakras.github.io";
-
-    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-    const loggedOutView = document.getElementById("loggedOutView");
-    const loggedInView = document.getElementById("loggedInView");
-    const loginGoogleBtn = document.getElementById("loginGoogleBtn");
-    const logoutBtn = document.getElementById("logoutBtn");
-    const postForm = document.getElementById("postForm");
-    const postsList = document.getElementById("postsList");
-    const statusEl = document.getElementById("status");
-
-    function setStatus(msg) {
-      statusEl.textContent = msg || "";
-    }
-
-    loginGoogleBtn.addEventListener("click", async () => {
-      setStatus("جاري التحويل إلى Google...");
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: { redirectTo: SITE_URL }
-      });
-      if (error) setStatus("خطأ في تسجيل الدخول: " + error.message);
-    });
-
-    logoutBtn.addEventListener("click", async () => {
-      const { error } = await supabase.auth.signOut();
-      if (error) setStatus("خطأ في تسجيل الخروج: " + error.message);
-    });
-
-    postForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      const caption = document.getElementById("captionInput").value.trim();
-      const imageUrl = document.getElementById("imageUrlInput").value.trim() || null;
-
-      const { error } = await supabase.from("posts").insert({
-        user_id: user.id,
-        caption,
-        image_url: imageUrl
-      });
-
-      if (error) {
-        setStatus("فشل النشر: " + error.message);
-        return;
-      }
-
-      postForm.reset();
-      setStatus("تم نشر المنشور بنجاح.");
-      await loadPosts();
-    });
-
-    async function loadPosts() {
-      const { data, error } = await supabase
-        .from("posts")
-        .select("id, caption, image_url, created_at, profiles(full_name, email)")
-        .order("created_at", { ascending: false })
-        .limit(20);
-
-      if (error) {
-        setStatus("تعذر تحميل المنشورات: " + error.message);
-        return;
-      }
-
-      postsList.innerHTML = (data || []).map((p) => `
-        <div class="post">
-          <div style="font-size:0.85rem;color:var(--muted);margin-bottom:6px;">
-            ${p.profiles?.full_name || p.profiles?.email || "مستخدم"}
-          </div>
-          <div>${escapeHtml(p.caption)}</div>
-          ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" alt="" style="width:100%;border-radius:8px;margin-top:8px;" />` : ""}
+    <main class="container">
+      <!-- Feed Tab -->
+      <section id="tab-feed" class="tab-panel active">
+        <div class="feed-switcher">
+          <button class="chip active" data-feed="all">الكل</button>
+          <button class="chip" data-feed="following">المتابَعون</button>
         </div>
-      `).join("");
-    }
+        <div id="feedList" class="feed-list"></div>
+      </section>
 
-    function escapeHtml(str) {
-      return String(str)
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;");
-    }
+      <!-- Explore Tab -->
+      <section id="tab-explore" class="tab-panel">
+        <h2 class="section-title">استكشاف</h2>
+        <div id="exploreGrid" class="explore-grid"></div>
+      </section>
 
-    async function renderAuthState(session) {
-      const user = session?.user;
-      if (!user) {
-        loggedOutView.classList.remove("hidden");
-        loggedInView.classList.add("hidden");
-        postsList.innerHTML = "";
-        return;
-      }
+      <!-- Profile Tab -->
+      <section id="tab-profile" class="tab-panel">
+        <div class="profile-header">
+          <img id="profileAvatar" class="avatar-lg" alt="Avatar" />
+          <div class="profile-meta">
+            <div class="profile-name-row">
+              <h2 id="profileName"></h2>
+              <button id="editProfileBtn" class="btn-outline">تعديل الملف</button>
+            </div>
+            <div id="profileUsername" class="muted"></div>
+            <p id="profileBio" class="bio"></p>
+            <div class="stats">
+              <div><strong id="statPosts">0</strong> منشور</div>
+              <div><strong id="statFollowers">0</strong> متابِع</div>
+              <div><strong id="statFollowing">0</strong> يتابِع</div>
+            </div>
+          </div>
+        </div>
 
-      loggedOutView.classList.add("hidden");
-      loggedInView.classList.remove("hidden");
-      document.getElementById("userName").textContent =
-        user.user_metadata?.full_name || user.user_metadata?.name || "مستخدم";
-      document.getElementById("userEmail").textContent = user.email || "";
-      const avatar = document.getElementById("userAvatar");
-      avatar.src = user.user_metadata?.avatar_url || user.user_metadata?.picture || "";
-      setStatus("");
-      await loadPosts();
-    }
+        <div class="profile-tabs">
+          <button class="ptab active" data-ptab="posts">المنشورات</button>
+          <button class="ptab" data-ptab="saved">المحفوظات</button>
+        </div>
+        <div id="profileGrid" class="explore-grid"></div>
+      </section>
+    </main>
 
-    const { data: { session } } = await supabase.auth.getSession();
-    await renderAuthState(session);
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="feed">الرئيسية</button>
+      <button class="nav-btn" data-tab="explore">استكشاف</button>
+      <button class="nav-btn" data-tab="profile">حسابي</button>
+    </nav>
+  </div>
 
-    supabase.auth.onAuthStateChange(async (_event, nextSession) => {
-      await renderAuthState(nextSession);
-    });
-  </script>
+  <!-- Create Post Modal -->
+  <div id="createModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>إنشاء منشور جديد</h3>
+        <button class="close-btn" data-close="createModal">✕</button>
+      </div>
+      <form id="createPostForm">
+        <label class="field-label">اختر صورة (أو ضع رابطاً)</label>
+        <input id="postFileInput" type="file" accept="image/*" />
+        <input id="postImageUrl" type="url" placeholder="رابط صورة اختياري (https://...)" />
+        <textarea id="postCaption" rows="3" placeholder="اكتب وصف المنشور..." required></textarea>
+        <button type="submit" class="btn-primary full">نشر</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Comments Modal -->
+  <div id="commentsModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>التعليقات</h3>
+        <button class="close-btn" data-close="commentsModal">✕</button>
+      </div>
+      <div id="commentsList" class="comments-list"></div>
+      <form id="commentForm" class="comment-form">
+        <input id="commentInput" type="text" placeholder="أضف تعليقاً..." required />
+        <button type="submit" class="btn-primary">إرسال</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Profile Modal -->
+  <div id="profileModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>تعديل الملف الشخصي</h3>
+        <button class="close-btn" data-close="profileModal">✕</button>
+      </div>
+      <form id="profileForm">
+        <input id="editName" type="text" placeholder="الاسم الكامل" required />
+        <input id="editUsername" type="text" placeholder="اسم المستخدم (بالإنجليزية)" required />
+        <textarea id="editBio" rows="3" placeholder="نبذة تعريفية..."></textarea>
+        <button type="submit" class="btn-primary full">حفظ التغييرات</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./app.js"></script>
 </body>
 </html>
