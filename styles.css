@@ -39,6 +39,7 @@ body {
   font-size: 1.45rem;
   font-weight: 800;
   letter-spacing: 0.3px;
+  text-transform: uppercase;
 }
 .auth-sub { color: var(--muted); margin: 10px 0 20px; }
 
