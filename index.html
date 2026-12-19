@@ -11,6 +11,7 @@
     <div class="topbar-inner">
       <div class="brand">INSTAKRAS</div>
       <div class="topbar-actions">
+        <button id="openInboxBtn" class="btn-outline" type="button">الرسائل</button>
         <button id="openCreateBtn" class="icon-btn" type="button" title="نشر جديد">+</button>
         <button id="openAuthBtn" class="btn-outline" type="button">دخول</button>
         <button id="logoutBtn" class="btn-ghost hidden" type="button">خروج</button>
@@ -19,7 +20,7 @@
   </header>
 
   <main class="container">
-    <!-- Feed Tab -->
+    <!-- Feed Tab (Reels / Fullscreen stacked feed) -->
     <section id="tab-feed" class="tab-panel active">
       <div class="feed-switcher">
         <button class="chip active" data-feed="all" type="button">الكل</button>
@@ -35,7 +36,7 @@
         <div id="favoriteTagsList" class="tags-row"></div>
       </div>
 
-      <div id="feedList" class="feed-list"></div>
+      <div id="feedList" class="reels-feed"></div>
     </section>
 
     <!-- Explore Tab -->
@@ -48,6 +49,7 @@
       <div id="profileHeader" class="profile-header"></div>
       <div class="profile-tabs">
         <button class="tab-sub active" data-sub="posts" type="button">المنشورات</button>
+        <button class="tab-sub" data-sub="reposts" type="button">إعادة النشر</button>
         <button class="tab-sub" data-sub="saved" type="button">المحفوظات</button>
       </div>
       <div id="profileGrid" class="profile-grid"></div>
@@ -106,6 +108,56 @@
         <input id="commentInput" type="text" placeholder="أضف تعليقاً..." required />
         <button type="submit" class="btn-primary">إرسال</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Preference Menu Modal (مهتم / غير مهتم) -->
+  <div id="prefModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>تفضيل المنشور</h3>
+        <button class="close-btn" type="button" data-close="prefModal">✕</button>
+      </div>
+      <div class="pref-actions">
+        <button id="markInterestedBtn" class="btn-primary full" type="button">مهتم</button>
+        <button id="markNotInterestedBtn" class="btn-ghost full" type="button">غير مهتم</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Share Modal (نسخ الرابط / مشاركة داخل التطبيقات) -->
+  <div id="shareModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>مشاركة المنشور</h3>
+        <button class="close-btn" type="button" data-close="shareModal">✕</button>
+      </div>
+      <div class="pref-actions">
+        <button id="copyShareLinkBtn" class="btn-outline full" type="button">نسخ الرابط</button>
+        <button id="nativeShareBtn" class="btn-primary full" type="button">إرسال داخل التطبيقات</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Author Profile Modal (حساب صاحب المنشور + عدد الفيديوهات + مراسلة) -->
+  <div id="authorModal" class="modal hidden">
+    <div class="modal-card post-modal-card">
+      <div class="modal-head">
+        <h3 id="authorModalTitle">حساب المستخدم</h3>
+        <button class="close-btn" type="button" data-close="authorModal">✕</button>
+      </div>
+      <div id="authorModalBody" class="post-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Inbox & Chat Modal -->
+  <div id="chatModal" class="modal hidden">
+    <div class="modal-card post-modal-card">
+      <div class="modal-head">
+        <h3 id="chatModalTitle">الرسائل وطلبات المراسلة</h3>
+        <button class="close-btn" type="button" data-close="chatModal">✕</button>
+      </div>
+      <div id="chatModalBody" class="post-modal-body"></div>
     </div>
   </div>
 

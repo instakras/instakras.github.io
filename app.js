@@ -1,11 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-window.addEventListener("error", (e) => {
-  console.error("JS Error:", e.message, e.filename, e.lineno);
-});
-window.addEventListener("unhandledrejection", (e) => {
-  console.error("Promise Error:", e.reason);
-});
+window.addEventListener("error", (e) => console.error("JS Error:", e.message, e.filename, e.lineno));
+window.addEventListener("unhandledrejection", (e) => console.error("Promise Error:", e.reason));
 
 const SUPABASE_URL = "https://ucdadyhxdvlhnujzmzpv.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_AaxMyLmOJRllADop06GUBw_zHZBQvb1";
@@ -20,6 +16,9 @@ let favoriteTags = [];
 let activeTagFilter = null;
 let editingPostId = null;
 let activeCommentsPostId = null;
+let activePrefPostId = null;
+let activeSharePost = null;
+let activeChatPartnerId = null;
 
 function esc(value) {
   return String(value ?? "")
@@ -34,12 +33,14 @@ function isVideoUrl(url) {
   return /\.(mp4|webm|ogg|mov|m4v)(\?|#|$)/i.test(String(url || ""));
 }
 
-function renderMedia(url, className = "post-media", extraAttrs = "") {
-  if (!url) return "";
-  if (isVideoUrl(url)) {
-    return `<video class="${className}" src="${esc(url)}" controls playsinline preload="metadata" ${extraAttrs}></video>`;
+function renderReelMedia(post) {
+  if (!post.image_url) {
+    return `<div class="reel-text-fallback">${esc(post.caption || "منشور")}</div>`;
   }
-  return `<img class="${className}" src="${esc(url)}" alt="" loading="lazy" ${extraAttrs} />`;
+  if (isVideoUrl(post.image_url)) {
+    return `<video class="reel-media" src="${esc(post.image_url)}" controls loop playsinline preload="metadata"></video>`;
+  }
+  return `<img class="reel-media" src="${esc(post.image_url)}" alt="" loading="lazy" />`;
 }
 
 function renderTile(post) {
@@ -58,24 +59,15 @@ function toast(message) {
   el.textContent = message;
   el.classList.remove("hidden");
   clearTimeout(toast._timer);
-  toast._timer = setTimeout(() => {
-    el.classList.add("hidden");
-  }, 2600);
+  toast._timer = setTimeout(() => el.classList.add("hidden"), 2600);
 }
 
-function openModal(id) {
-  document.getElementById(id)?.classList.remove("hidden");
-}
-
-function closeModal(id) {
-  document.getElementById(id)?.classList.add("hidden");
-}
+function openModal(id) { document.getElementById(id)?.classList.remove("hidden"); }
+function closeModal(id) { document.getElementById(id)?.classList.add("hidden"); }
 
 function updateAuthUI() {
-  const openAuthBtn = document.getElementById("openAuthBtn");
-  const logoutBtn = document.getElementById("logoutBtn");
-  openAuthBtn?.classList.toggle("hidden", Boolean(currentUser));
-  logoutBtn?.classList.toggle("hidden", !currentUser);
+  document.getElementById("openAuthBtn")?.classList.toggle("hidden", Boolean(currentUser));
+  document.getElementById("logoutBtn")?.classList.toggle("hidden", !currentUser);
 }
 
 async function ensureUser() {
@@ -102,10 +94,7 @@ function extractTags(text) {
 async function fetchProfilesMap(userIds) {
   const ids = [...new Set((userIds || []).filter(Boolean))];
   if (!ids.length) return new Map();
-  const { data } = await supabase
-    .from("profiles")
-    .select("id, full_name, username, avatar_url")
-    .in("id", ids);
+  const { data } = await supabase.from("profiles").select("id, full_name, username, avatar_url, bio").in("id", ids);
   return new Map((data || []).map((p) => [p.id, p]));
 }
 
@@ -119,66 +108,43 @@ async function toggleFollow(targetUserId) {
     .eq("follower_id", currentUser.id)
     .eq("following_id", targetUserId)
     .maybeSingle();
-
   if (selErr) return toast("تعذر التحقق من المتابعة: " + selErr.message);
 
   if (existing) {
-    const { error } = await supabase
-      .from("follows")
-      .delete()
-      .eq("follower_id", currentUser.id)
-      .eq("following_id", targetUserId);
+    const { error } = await supabase.from("follows").delete().eq("follower_id", currentUser.id).eq("following_id", targetUserId);
     if (error) return toast("تعذر إلغاء المتابعة: " + error.message);
     toast("تم إلغاء المتابعة");
   } else {
-    const { error } = await supabase
-      .from("follows")
-      .insert({ follower_id: currentUser.id, following_id: targetUserId });
+    const { error } = await supabase.from("follows").insert({ follower_id: currentUser.id, following_id: targetUserId });
     if (error) return toast("تعذر المتابعة: " + error.message);
     toast("تمت المتابعة");
   }
-
   await loadFeed();
   await loadProfile();
 }
 
-// Close buttons & backdrop click
-document.querySelectorAll("[data-close]").forEach((btn) => {
-  btn.addEventListener("click", () => closeModal(btn.dataset.close));
-});
+// Modals close & backdrop
+document.querySelectorAll("[data-close]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.close)));
+document.querySelectorAll(".modal").forEach((m) => m.addEventListener("click", (e) => { if (e.target === m) m.classList.add("hidden"); }));
 
-document.querySelectorAll(".modal").forEach((modal) => {
-  modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.classList.add("hidden");
-  });
-});
-
-// Bottom navigation
+// Nav
 document.querySelectorAll(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const targetTab = btn.dataset.tab;
     document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".tab-panel").forEach((panel) => {
-      panel.classList.toggle("hidden", panel.id !== targetTab);
-      panel.classList.toggle("active", panel.id === targetTab);
+    document.querySelectorAll(".tab-panel").forEach((p) => {
+      p.classList.toggle("hidden", p.id !== targetTab);
+      p.classList.toggle("active", p.id === targetTab);
     });
-
     if (targetTab === "tab-feed") await loadFeed();
     if (targetTab === "tab-explore") await loadExplore();
     if (targetTab === "tab-profile") await loadProfile();
   });
 });
 
-// Topbar actions
-document.getElementById("openCreateBtn")?.addEventListener("click", async () => {
-  if (!(await requireAuth())) return;
-  openModal("createModal");
-});
-
-document.getElementById("openAuthBtn")?.addEventListener("click", () => {
-  openModal("authModal");
-});
-
+// Topbar
+document.getElementById("openCreateBtn")?.addEventListener("click", async () => { if (await requireAuth()) openModal("createModal"); });
+document.getElementById("openAuthBtn")?.addEventListener("click", () => openModal("authModal"));
 document.getElementById("logoutBtn")?.addEventListener("click", async () => {
   await supabase.auth.signOut();
   currentUser = null;
@@ -186,8 +152,11 @@ document.getElementById("logoutBtn")?.addEventListener("click", async () => {
   toast("تم تسجيل الخروج");
   await initApp();
 });
+document.getElementById("openInboxBtn")?.addEventListener("click", async () => {
+  if (await requireAuth()) await openInboxModal();
+});
 
-// Auth form
+// Auth
 document.getElementById("authForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const email = document.getElementById("authEmail").value.trim();
@@ -204,9 +173,7 @@ document.getElementById("authForm")?.addEventListener("submit", async (e) => {
 document.getElementById("signupBtn")?.addEventListener("click", async () => {
   const email = document.getElementById("authEmail").value.trim();
   const password = document.getElementById("authPassword").value;
-  if (!email || password.length < 6) {
-    return toast("أدخل بريداً صحيحاً وكلمة مرور 6 أحرف على الأقل");
-  }
+  if (!email || password.length < 6) return toast("أدخل بريداً صحيحاً وكلمة مرور 6 أحرف على الأقل");
   const { data, error } = await supabase.auth.signUp({ email, password });
   if (error) return toast("تعذر إنشاء الحساب: " + error.message);
   if (data.session) {
@@ -220,7 +187,7 @@ document.getElementById("signupBtn")?.addEventListener("click", async () => {
   }
 });
 
-// Feed chips
+// Feed chips & profile sub-tabs
 document.querySelectorAll(".chip[data-feed]").forEach((chip) => {
   chip.addEventListener("click", async () => {
     document.querySelectorAll(".chip[data-feed]").forEach((c) => c.classList.toggle("active", c === chip));
@@ -230,7 +197,6 @@ document.querySelectorAll(".chip[data-feed]").forEach((chip) => {
   });
 });
 
-// Profile sub-tabs
 document.querySelectorAll(".tab-sub").forEach((btn) => {
   btn.addEventListener("click", async () => {
     document.querySelectorAll(".tab-sub").forEach((b) => b.classList.toggle("active", b === btn));
@@ -241,17 +207,8 @@ document.querySelectorAll(".tab-sub").forEach((btn) => {
 
 // Favorite hashtags
 async function loadFavoriteTags() {
-  if (!currentUser) {
-    favoriteTags = [];
-    renderFavoriteTags();
-    return;
-  }
-  const { data, error } = await supabase
-    .from("favorite_hashtags")
-    .select("tag")
-    .eq("user_id", currentUser.id)
-    .order("created_at", { ascending: false });
-  if (error) return console.error(error);
+  if (!currentUser) { favoriteTags = []; renderFavoriteTags(); return; }
+  const { data } = await supabase.from("favorite_hashtags").select("tag").eq("user_id", currentUser.id).order("created_at", { ascending: false });
   favoriteTags = (data || []).map((r) => r.tag);
   renderFavoriteTags();
 }
@@ -259,35 +216,15 @@ async function loadFavoriteTags() {
 function renderFavoriteTags() {
   const box = document.getElementById("favoriteTagsList");
   if (!box) return;
-  if (!favoriteTags.length) {
-    box.innerHTML = `<span class="muted">أضف هاشتاغات لتخصيص منشوراتك.</span>`;
-    return;
-  }
-  box.innerHTML = favoriteTags
-    .map(
-      (tag) =>
-        `<button type="button" class="tag-pill ${activeTagFilter === tag ? "active" : ""}" data-tag="${esc(tag)}">${esc(tag)} ✕</button>`
-    )
-    .join("");
-
+  if (!favoriteTags.length) { box.innerHTML = `<span class="muted">أضف هاشتاغات لتخصيص منشوراتك.</span>`; return; }
+  box.innerHTML = favoriteTags.map((tag) => `<button type="button" class="tag-pill ${activeTagFilter === tag ? "active" : ""}" data-tag="${esc(tag)}">${esc(tag)} ✕</button>`).join("");
   box.querySelectorAll(".tag-pill").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const tag = btn.dataset.tag;
       if (!(await requireAuth())) return;
-      if (activeTagFilter === tag) {
-        activeTagFilter = null;
-        renderFavoriteTags();
-        await loadFeed();
-        return;
-      }
-      const { error } = await supabase
-        .from("favorite_hashtags")
-        .delete()
-        .eq("user_id", currentUser.id)
-        .eq("tag", tag);
-      if (error) return toast("تعذر إزالة الهاشتاغ");
+      const tag = btn.dataset.tag;
+      if (activeTagFilter === tag) { activeTagFilter = null; renderFavoriteTags(); await loadFeed(); return; }
+      await supabase.from("favorite_hashtags").delete().eq("user_id", currentUser.id).eq("tag", tag);
       activeTagFilter = null;
-      toast("تمت إزالة الهاشتاغ");
       await loadFavoriteTags();
       await loadFeed();
     });
@@ -301,9 +238,7 @@ document.getElementById("addHashtagForm")?.addEventListener("submit", async (e) 
   let tag = (input?.value || "").trim().toLowerCase();
   if (!tag) return;
   if (!tag.startsWith("#")) tag = "#" + tag;
-  const { error } = await supabase
-    .from("favorite_hashtags")
-    .upsert({ user_id: currentUser.id, tag }, { onConflict: "user_id,tag" });
+  const { error } = await supabase.from("favorite_hashtags").upsert({ user_id: currentUser.id, tag }, { onConflict: "user_id,tag" });
   if (error) return toast("تعذر حفظ الهاشتاغ: " + error.message);
   input.value = "";
   activeTagFilter = tag;
@@ -312,7 +247,7 @@ document.getElementById("addHashtagForm")?.addEventListener("submit", async (e) 
   await loadFeed();
 });
 
-// Create post (image or video)
+// Create post
 document.getElementById("createPostForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const submitBtn = e.target.querySelector('button[type="submit"]');
@@ -321,69 +256,39 @@ document.getElementById("createPostForm")?.addEventListener("submit", async (e) 
   const file = document.getElementById("postFileInput").files[0];
   let imageUrl = document.getElementById("postImageUrl").value.trim() || null;
   const caption = document.getElementById("postCaption").value.trim();
-
   if (!file && !imageUrl && !caption) return toast("أضف صورة أو فيديو أو وصفاً للنشر");
 
   try {
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = "جاري الرفع والنشر...";
-    }
-
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "جاري الرفع والنشر..."; }
     if (file) {
       const isVid = file.type.startsWith("video/");
       const defaultExt = isVid ? "mp4" : "jpg";
       const ext = (file.name.split(".").pop() || defaultExt).toLowerCase().replace(/[^a-z0-9]/g, "") || defaultExt;
       const path = `${currentUser.id}/${Date.now()}.${ext}`;
-      const { error: upErr } = await supabase.storage
-        .from("posts-media")
-        .upload(path, file, { contentType: file.type || (isVid ? "video/mp4" : "image/jpeg"), upsert: false });
-
+      const { error: upErr } = await supabase.storage.from("posts-media").upload(path, file, { contentType: file.type || (isVid ? "video/mp4" : "image/jpeg"), upsert: false });
       if (upErr) return toast("فشل رفع الملف: " + upErr.message);
-
-      const { data: pub } = supabase.storage.from("posts-media").getPublicUrl(path);
-      imageUrl = pub.publicUrl;
+      imageUrl = supabase.storage.from("posts-media").getPublicUrl(path).data.publicUrl;
     }
-
-    const { error } = await supabase.from("posts").insert({
-      user_id: currentUser.id,
-      caption,
-      image_url: imageUrl
-    });
-
+    const { error } = await supabase.from("posts").insert({ user_id: currentUser.id, caption, image_url: imageUrl });
     if (error) return toast("فشل النشر: " + error.message);
-
     e.target.reset();
     closeModal("createModal");
     toast("تم نشر المنشور");
     await loadFeed();
     await loadProfile();
-  } catch (err) {
-    toast("خطأ غير متوقع: " + (err?.message || err));
   } finally {
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.textContent = "نشر";
-    }
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "نشر"; }
   }
 });
 
-// Load feed
+// Load Feed (Instagram Reels vertical fullscreen layout)
 async function loadFeed() {
   document.getElementById("interestsBar")?.classList.toggle("hidden", currentFeedMode !== "interests");
   const list = document.getElementById("feedList");
   if (!list) return;
 
-  const { data: posts, error } = await supabase
-    .from("posts")
-    .select("id, user_id, caption, image_url, created_at")
-    .order("created_at", { ascending: false })
-    .limit(50);
-
-  if (error) {
-    list.innerHTML = `<p class="muted">تعذر تحميل المنشورات: ${esc(error.message)}</p>`;
-    return;
-  }
+  const { data: posts, error } = await supabase.from("posts").select("id, user_id, caption, image_url, created_at").order("created_at", { ascending: false }).limit(50);
+  if (error) { list.innerHTML = `<p class="muted">تعذر تحميل المنشورات: ${esc(error.message)}</p>`; return; }
 
   let filtered = posts || [];
   if (currentFeedMode === "following" && currentUser) {
@@ -400,144 +305,323 @@ async function loadFeed() {
       return activeTags.length ? matchesTag || isOwn : true;
     });
   }
-  if (!filtered.length) {
-    list.innerHTML = `<p class="muted">لا توجد منشورات مطابقة حالياً.</p>`;
-    return;
-  }
+  if (!filtered.length) { list.innerHTML = `<p class="muted" style="padding:16px;">لا توجد منشورات مطابقة حالياً.</p>`; return; }
 
   const authorIds = [...new Set(filtered.map((p) => p.user_id).filter(Boolean))];
   const postIds = filtered.map((p) => p.id);
 
-  const [profileMap, { data: likes }, { data: comments }, { data: saved }, { data: allFollows }] = await Promise.all([
+  const [profileMap, { data: likes }, { data: comments }, { data: saved }, { data: reposts }, { data: allFollows }, { data: prefs }] = await Promise.all([
     fetchProfilesMap(authorIds),
     supabase.from("likes").select("post_id, user_id").in("post_id", postIds),
     supabase.from("comments").select("post_id").in("post_id", postIds),
-    currentUser
-      ? supabase.from("saved_posts").select("post_id").eq("user_id", currentUser.id).in("post_id", postIds)
-      : Promise.resolve({ data: [] }),
-    authorIds.length
-      ? supabase.from("follows").select("follower_id, following_id").in("following_id", authorIds)
-      : Promise.resolve({ data: [] })
+    currentUser ? supabase.from("saved_posts").select("post_id").eq("user_id", currentUser.id).in("post_id", postIds) : Promise.resolve({ data: [] }),
+    supabase.from("reposts").select("post_id, user_id").in("post_id", postIds),
+    authorIds.length ? supabase.from("follows").select("follower_id, following_id").in("following_id", authorIds) : Promise.resolve({ data: [] }),
+    currentUser ? supabase.from("post_preferences").select("post_id, status").eq("user_id", currentUser.id).in("post_id", postIds) : Promise.resolve({ data: [] })
   ]);
 
-  const likeMap = new Map();
-  const likedByMe = new Set();
-  (likes || []).forEach((l) => {
-    likeMap.set(l.post_id, (likeMap.get(l.post_id) || 0) + 1);
-    if (currentUser && l.user_id === currentUser.id) likedByMe.add(l.post_id);
-  });
+  const likeMap = new Map(); const likedByMe = new Set();
+  (likes || []).forEach((l) => { likeMap.set(l.post_id, (likeMap.get(l.post_id) || 0) + 1); if (currentUser && l.user_id === currentUser.id) likedByMe.add(l.post_id); });
 
   const commentMap = new Map();
   (comments || []).forEach((c) => commentMap.set(c.post_id, (commentMap.get(c.post_id) || 0) + 1));
+
+  const repostMap = new Map(); const repostedByMe = new Set();
+  (reposts || []).forEach((r) => { repostMap.set(r.post_id, (repostMap.get(r.post_id) || 0) + 1); if (currentUser && r.user_id === currentUser.id) repostedByMe.add(r.post_id); });
+
   const savedSet = new Set((saved || []).map((s) => s.post_id));
+  const prefMap = new Map((prefs || []).map((pr) => [pr.post_id, pr.status]));
 
-  const followerCountMap = new Map();
-  const followingSet = new Set();
-  (allFollows || []).forEach((f) => {
-    followerCountMap.set(f.following_id, (followerCountMap.get(f.following_id) || 0) + 1);
-    if (currentUser && f.follower_id === currentUser.id) followingSet.add(f.following_id);
-  });
+  const followerCountMap = new Map(); const followingSet = new Set();
+  (allFollows || []).forEach((f) => { followerCountMap.set(f.following_id, (followerCountMap.get(f.following_id) || 0) + 1); if (currentUser && f.follower_id === currentUser.id) followingSet.add(f.following_id); });
 
-  list.innerHTML = filtered
-    .map((p) => {
-      const author = profileMap.get(p.user_id);
-      const authorName = author?.full_name || "مستخدم";
-      const username = author?.username || "user";
-      const isSelf = Boolean(currentUser && p.user_id === currentUser.id);
-      const isFollowing = followingSet.has(p.user_id);
-      const followersCount = followerCountMap.get(p.user_id) || 0;
+  list.innerHTML = filtered.map((p) => {
+    const author = profileMap.get(p.user_id);
+    const username = author?.username || "user";
+    const isSelf = Boolean(currentUser && p.user_id === currentUser.id);
+    const isFollowing = followingSet.has(p.user_id);
+    const followersCount = followerCountMap.get(p.user_id) || 0;
+    const prefStatus = prefMap.get(p.id);
 
-      return `
-        <article class="post-card" data-pid="${esc(p.id)}">
-          <div class="post-head">
-            <div class="post-author">
+    return `
+      <article class="reel-card" data-pid="${esc(p.id)}">
+        ${renderReelMedia(p)}
+        <div class="reel-gradient"></div>
+
+        <div class="reel-rail">
+          <div class="rail-item">
+            <button type="button" class="rail-btn like-btn ${likedByMe.has(p.id) ? "active" : ""}" data-pid="${esc(p.id)}">♥</button>
+            <span class="rail-count">${likeMap.get(p.id) || 0}</span>
+          </div>
+          <div class="rail-item">
+            <button type="button" class="rail-btn comment-btn" data-pid="${esc(p.id)}">💬</button>
+            <span class="rail-count">${commentMap.get(p.id) || 0}</span>
+          </div>
+          <div class="rail-item">
+            <button type="button" class="rail-btn repost-btn ${repostedByMe.has(p.id) ? "active" : ""}" data-pid="${esc(p.id)}">🔁</button>
+            <span class="rail-count">${repostMap.get(p.id) || 0}</span>
+          </div>
+          <div class="rail-item">
+            <button type="button" class="rail-btn share-btn" data-pid="${esc(p.id)}" data-caption="${esc(p.caption || "")}">➤</button>
+            <span class="rail-count">مشاركة</span>
+          </div>
+          <div class="rail-item">
+            <button type="button" class="rail-btn save-btn ${savedSet.has(p.id) ? "saved" : ""}" data-pid="${esc(p.id)}">🔖</button>
+            <span class="rail-count">${savedSet.has(p.id) ? "محفوظ" : "حفظ"}</span>
+          </div>
+          <div class="rail-item">
+            <button type="button" class="rail-btn pref-btn" data-pid="${esc(p.id)}">☰</button>
+            <span class="rail-count">خيارات</span>
+          </div>
+        </div>
+
+        <div class="reel-meta">
+          <div class="reel-author-row">
+            <button type="button" class="reel-author-trigger" data-uid="${esc(p.user_id)}">
               <img class="avatar-sm" src="${esc(author?.avatar_url || "")}" alt="" />
-              <div>
-                <div style="font-weight:700;">${esc(authorName)}</div>
-                <div class="muted">@${esc(username)} · ${followersCount} متابع</div>
-              </div>
-            </div>
-            ${
-              !isSelf
-                ? `<button type="button" class="follow-btn ${isFollowing ? "following" : ""}" data-uid="${esc(p.user_id)}">${isFollowing ? "متابَع" : "متابعة"}</button>`
-                : ""
-            }
+              <span>@${esc(username)}</span>
+              <span class="muted">· ${followersCount} متابع</span>
+            </button>
+            ${!isSelf ? `<button type="button" class="follow-btn ${isFollowing ? "following" : ""}" data-uid="${esc(p.user_id)}">${isFollowing ? "متابَع" : "متابعة"}</button>` : ""}
           </div>
-          ${renderMedia(p.image_url, "post-media", `data-pid="${esc(p.id)}"`)}
-          <div class="post-actions">
-            <div class="post-actions-left">
-              <button type="button" class="action-btn like-btn ${likedByMe.has(p.id) ? "liked" : ""}" data-pid="${esc(p.id)}">♥ ${likeMap.get(p.id) || 0}</button>
-              <button type="button" class="action-btn comment-btn" data-pid="${esc(p.id)}">💬 ${commentMap.get(p.id) || 0}</button>
-              <button type="button" class="action-btn open-post-trigger" data-pid="${esc(p.id)}">فتح</button>
-            </div>
-            <button type="button" class="action-btn save-btn ${savedSet.has(p.id) ? "saved" : ""}" data-pid="${esc(p.id)}">${savedSet.has(p.id) ? "محفوظ" : "حفظ"}</button>
-          </div>
-          <p class="caption open-post-trigger" data-pid="${esc(p.id)}"><strong>@${esc(username)}</strong> ${esc(p.caption || "")}</p>
-        </article>`;
-    })
-    .join("");
+          <p class="reel-caption">${esc(p.caption || "")}</p>
+          ${prefStatus ? `<div class="pref-badge">${prefStatus === "interested" ? "✓ مهتم بهذا المحتوى" : "✕ غير مهتم بهذا المحتوى"}</div>` : ""}
+        </div>
+      </article>`;
+  }).join("");
 
-  list.querySelectorAll(".follow-btn").forEach((btn) =>
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      await toggleFollow(btn.dataset.uid);
-    })
-  );
+  list.querySelectorAll(".reel-author-trigger").forEach((b) => b.addEventListener("click", () => openAuthorModal(b.dataset.uid)));
+  list.querySelectorAll(".follow-btn").forEach((b) => b.addEventListener("click", async (e) => { e.stopPropagation(); await toggleFollow(b.dataset.uid); }));
 
-  list.querySelectorAll(".open-post-trigger").forEach((el) => el.addEventListener("click", () => openPostDetail(el.dataset.pid)));
+  list.querySelectorAll(".like-btn").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await requireAuth())) return;
+    const pid = b.dataset.pid;
+    const res = likedByMe.has(pid) ? await supabase.from("likes").delete().eq("post_id", pid).eq("user_id", currentUser.id) : await supabase.from("likes").insert({ post_id: pid, user_id: currentUser.id });
+    if (res.error) return toast("تعذر تحديث اللايك: " + res.error.message);
+    await loadFeed();
+  }));
 
-  list.querySelectorAll(".like-btn").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      if (!(await requireAuth())) return;
-      const pid = btn.dataset.pid;
-      const res = likedByMe.has(pid)
-        ? await supabase.from("likes").delete().eq("post_id", pid).eq("user_id", currentUser.id)
-        : await supabase.from("likes").insert({ post_id: pid, user_id: currentUser.id });
-      if (res.error) return toast("تعذر تحديث اللايك: " + res.error.message);
-      await loadFeed();
-    })
-  );
+  list.querySelectorAll(".repost-btn").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await requireAuth())) return;
+    const pid = b.dataset.pid;
+    const res = repostedByMe.has(pid) ? await supabase.from("reposts").delete().eq("post_id", pid).eq("user_id", currentUser.id) : await supabase.from("reposts").insert({ post_id: pid, user_id: currentUser.id });
+    if (res.error) return toast("تعذر إعادة النشر: " + res.error.message);
+    toast(repostedByMe.has(pid) ? "تم إلغاء إعادة النشر" : "تمت إعادة النشر");
+    await loadFeed();
+    await loadProfile();
+  }));
 
-  list.querySelectorAll(".save-btn").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      if (!(await requireAuth())) return;
-      const pid = btn.dataset.pid;
-      const res = savedSet.has(pid)
-        ? await supabase.from("saved_posts").delete().eq("post_id", pid).eq("user_id", currentUser.id)
-        : await supabase.from("saved_posts").insert({ post_id: pid, user_id: currentUser.id });
-      if (res.error) return toast("تعذر الحفظ: " + res.error.message);
-      await loadFeed();
-      await loadProfile();
-    })
-  );
+  list.querySelectorAll(".share-btn").forEach((b) => b.addEventListener("click", () => {
+    activeSharePost = { id: b.dataset.pid, caption: b.dataset.caption, url: `${SITE_URL}/?post=${b.dataset.pid}` };
+    openModal("shareModal");
+  }));
 
-  list.querySelectorAll(".comment-btn").forEach((btn) => btn.addEventListener("click", () => openCommentsModal(btn.dataset.pid)));
+  list.querySelectorAll(".save-btn").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await requireAuth())) return;
+    const pid = b.dataset.pid;
+    const res = savedSet.has(pid) ? await supabase.from("saved_posts").delete().eq("post_id", pid).eq("user_id", currentUser.id) : await supabase.from("saved_posts").insert({ post_id: pid, user_id: currentUser.id });
+    if (res.error) return toast("تعذر الحفظ: " + res.error.message);
+    await loadFeed();
+    await loadProfile();
+  }));
+
+  list.querySelectorAll(".pref-btn").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await requireAuth())) return;
+    activePrefPostId = b.dataset.pid;
+    openModal("prefModal");
+  }));
+
+  list.querySelectorAll(".comment-btn").forEach((b) => b.addEventListener("click", () => openCommentsModal(b.dataset.pid)));
 }
 
-// Comments modal
+// Share modal actions
+document.getElementById("copyShareLinkBtn")?.addEventListener("click", async () => {
+  if (!activeSharePost) return;
+  await navigator.clipboard?.writeText(activeSharePost.url);
+  toast("تم نسخ الرابط");
+  closeModal("shareModal");
+});
+
+document.getElementById("nativeShareBtn")?.addEventListener("click", async () => {
+  if (!activeSharePost) return;
+  if (navigator.share) {
+    await navigator.share({ title: "INSTAKRAS", text: activeSharePost.caption || "", url: activeSharePost.url }).catch(() => {});
+  } else {
+    await navigator.clipboard?.writeText(activeSharePost.url);
+    toast("تم نسخ الرابط للمشاركة");
+  }
+  closeModal("shareModal");
+});
+
+// Preference modal actions (مهتم / غير مهتم)
+async function savePreference(status) {
+  if (!activePrefPostId || !(await requireAuth())) return;
+  const { error } = await supabase.from("post_preferences").upsert({ post_id: activePrefPostId, user_id: currentUser.id, status, updated_at: new Date().toISOString() }, { onConflict: "post_id,user_id" });
+  if (error) return toast("تعذر حفظ التفضيل: " + error.message);
+  closeModal("prefModal");
+  toast(status === "interested" ? "تم تسجيلك كمهتم" : "تم تسجيلك كغير مهتم");
+  await loadFeed();
+}
+document.getElementById("markInterestedBtn")?.addEventListener("click", () => savePreference("interested"));
+document.getElementById("markNotInterestedBtn")?.addEventListener("click", () => savePreference("not_interested"));
+
+// Author profile modal (videos count + videos grid + message/chat request)
+async function openAuthorModal(authorId) {
+  const [{ data: profile }, { data: posts }, { data: followers }, { data: reqRow }] = await Promise.all([
+    supabase.from("profiles").select("id, full_name, username, avatar_url, bio").eq("id", authorId).single(),
+    supabase.from("posts").select("id, image_url, caption").eq("user_id", authorId).order("created_at", { ascending: false }),
+    supabase.from("follows").select("follower_id").eq("following_id", authorId),
+    currentUser && currentUser.id !== authorId
+      ? supabase.from("chat_requests").select("*").or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${authorId}),and(sender_id.eq.${authorId},receiver_id.eq.${currentUser.id})`).maybeSingle()
+      : Promise.resolve({ data: null })
+  ]);
+
+  const videos = (posts || []).filter((p) => isVideoUrl(p.image_url));
+  const isSelf = Boolean(currentUser && currentUser.id === authorId);
+
+  let chatActionHtml = "";
+  if (!isSelf) {
+    if (!reqRow) {
+      chatActionHtml = `<button type="button" class="btn-primary" id="requestChatBtn">مراسلة (إرسال طلب)</button>`;
+    } else if (reqRow.status === "pending" && reqRow.sender_id === currentUser?.id) {
+      chatActionHtml = `<span class="muted">طلب المراسلة قيد الانتظار...</span>`;
+    } else if (reqRow.status === "pending" && reqRow.receiver_id === currentUser?.id) {
+      chatActionHtml = `<button type="button" class="btn-primary" id="acceptReqBtn">قبول المراسلة</button>`;
+    } else if (reqRow.status === "accepted") {
+      chatActionHtml = `<button type="button" class="btn-primary" id="openDirectChatBtn">فتح الدردشة</button>`;
+    } else {
+      chatActionHtml = `<span class="muted">تم رفض طلب المراسلة</span>`;
+    }
+  }
+
+  document.getElementById("authorModalTitle").textContent = `@${profile?.username || "مستخدم"}`;
+  document.getElementById("authorModalBody").innerHTML = `
+    <div class="profile-row">
+      <img class="avatar-lg" src="${esc(profile?.avatar_url || "")}" alt="" />
+      <div>
+        <h3>${esc(profile?.full_name || "مستخدم")}</h3>
+        <div class="muted">@${esc(profile?.username || "")} · ${(followers || []).length} متابع · ${videos.length} فيديو</div>
+        <p class="muted">${esc(profile?.bio || "")}</p>
+        ${chatActionHtml}
+      </div>
+    </div>
+    <h4>فيديوهات الحساب (${videos.length})</h4>
+    <div class="profile-grid">
+      ${videos.map(renderTile).join("") || `<p class="muted">لا توجد فيديوهات منشورة.</p>`}
+    </div>`;
+
+  openModal("authorModal");
+
+  document.getElementById("authorModalBody").querySelectorAll(".grid-tile").forEach((tile) => {
+    tile.addEventListener("click", () => { closeModal("authorModal"); openPostDetail(tile.dataset.pid); });
+  });
+
+  document.getElementById("requestChatBtn")?.addEventListener("click", async () => {
+    if (!(await requireAuth())) return;
+    const { error } = await supabase.from("chat_requests").insert({ sender_id: currentUser.id, receiver_id: authorId, status: "pending" });
+    if (error) return toast("تعذر إرسال الطلب: " + error.message);
+    toast("تم إرسال طلب المراسلة");
+    await openAuthorModal(authorId);
+  });
+
+  document.getElementById("acceptReqBtn")?.addEventListener("click", async () => {
+    const { error } = await supabase.from("chat_requests").update({ status: "accepted", updated_at: new Date().toISOString() }).eq("id", reqRow.id);
+    if (error) return toast(error.message);
+    closeModal("authorModal");
+    await openDirectChat(authorId);
+  });
+
+  document.getElementById("openDirectChatBtn")?.addEventListener("click", async () => {
+    closeModal("authorModal");
+    await openDirectChat(authorId);
+  });
+}
+
+// Inbox & Chat requests
+async function openInboxModal() {
+  const { data: reqs } = await supabase
+    .from("chat_requests")
+    .select("*")
+    .or(`sender_id.eq.${currentUser.id},receiver_id.eq.${currentUser.id}`)
+    .order("created_at", { ascending: false });
+
+  const partnerIds = (reqs || []).map((r) => (r.sender_id === currentUser.id ? r.receiver_id : r.sender_id));
+  const map = await fetchProfilesMap(partnerIds);
+
+  document.getElementById("chatModalTitle").textContent = "الرسائل وطلبات المراسلة";
+  document.getElementById("chatModalBody").innerHTML = `
+    ${(reqs || []).map((r) => {
+      const otherId = r.sender_id === currentUser.id ? r.receiver_id : r.sender_id;
+      const p = map.get(otherId);
+      const isIncomingPending = r.status === "pending" && r.receiver_id === currentUser.id;
+      return `
+        <div class="req-card">
+          <div>
+            <strong>@${esc(p?.username || "مستخدم")}</strong>
+            <div class="muted">${r.status === "accepted" ? "مقبول" : r.status === "rejected" ? "مرفوض" : "قيد الانتظار"}</div>
+          </div>
+          <div class="owner-actions">
+            ${isIncomingPending ? `<button class="btn-primary" data-accept="${r.id}">قبول</button><button class="btn-ghost" data-reject="${r.id}">رفض</button>` : ""}
+            ${r.status === "accepted" ? `<button class="btn-outline" data-chat="${otherId}">دردشة</button>` : ""}
+          </div>
+        </div>`;
+    }).join("") || `<p class="muted">لا توجد طلبات أو محادثات بعد.</p>`}`;
+
+  openModal("chatModal");
+
+  document.querySelectorAll("[data-accept]").forEach((b) => b.addEventListener("click", async () => {
+    await supabase.from("chat_requests").update({ status: "accepted" }).eq("id", b.dataset.accept);
+    await openInboxModal();
+  }));
+  document.querySelectorAll("[data-reject]").forEach((b) => b.addEventListener("click", async () => {
+    await supabase.from("chat_requests").update({ status: "rejected" }).eq("id", b.dataset.reject);
+    await openInboxModal();
+  }));
+  document.querySelectorAll("[data-chat]").forEach((b) => b.addEventListener("click", () => openDirectChat(b.dataset.chat)));
+}
+
+async function openDirectChat(partnerId) {
+  activeChatPartnerId = partnerId;
+  const profileMap = await fetchProfilesMap([partnerId]);
+  const partner = profileMap.get(partnerId);
+  const { data: msgs } = await supabase
+    .from("messages")
+    .select("*")
+    .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${partnerId}),and(sender_id.eq.${partnerId},receiver_id.eq.${currentUser.id})`)
+    .order("created_at", { ascending: true });
+
+  document.getElementById("chatModalTitle").textContent = `دردشة @${partner?.username || "مستخدم"}`;
+  document.getElementById("chatModalBody").innerHTML = `
+    <div class="chat-box" id="chatBox">
+      ${(msgs || []).map((m) => `<div class="msg-bubble ${m.sender_id === currentUser.id ? "msg-mine" : "msg-other"}">${esc(m.body)}</div>`).join("") || `<p class="muted">ابدأ المحادثة الآن.</p>`}
+    </div>
+    <form id="directChatForm" class="comment-form">
+      <input id="directChatInput" type="text" placeholder="اكتب رسالتك..." required />
+      <button type="submit" class="btn-primary">إرسال</button>
+    </form>`;
+
+  openModal("chatModal");
+
+  document.getElementById("directChatForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const input = document.getElementById("directChatInput");
+    const body = input.value.trim();
+    if (!body) return;
+    const { error } = await supabase.from("messages").insert({ sender_id: currentUser.id, receiver_id: partnerId, body });
+    if (error) return toast("تعذر الإرسال (تأكد من قبول الطلب): " + error.message);
+    input.value = "";
+    await openDirectChat(partnerId);
+  };
+}
+
+// Comments
 async function openCommentsModal(postId) {
   activeCommentsPostId = postId;
   const box = document.getElementById("commentsList");
-  const { data, error } = await supabase
-    .from("comments")
-    .select("id, user_id, body, created_at")
-    .eq("post_id", postId)
-    .order("created_at", { ascending: true });
-
-  if (error) {
-    box.innerHTML = `<p class="muted">تعذر تحميل التعليقات: ${esc(error.message)}</p>`;
-    openModal("commentsModal");
-    return;
-  }
-
+  const { data, error } = await supabase.from("comments").select("id, user_id, body, created_at").eq("post_id", postId).order("created_at", { ascending: true });
+  if (error) { box.innerHTML = `<p class="muted">تعذر تحميل التعليقات: ${esc(error.message)}</p>`; openModal("commentsModal"); return; }
   const profileMap = await fetchProfilesMap((data || []).map((c) => c.user_id));
-  box.innerHTML =
-    (data || [])
-      .map((c) => {
-        const pr = profileMap.get(c.user_id);
-        return `<div class="comment-item"><strong>@${esc(pr?.username || pr?.full_name || "مستخدم")}</strong>: ${esc(c.body)}</div>`;
-      })
-      .join("") || `<p class="muted">لا توجد تعليقات بعد.</p>`;
+  box.innerHTML = (data || []).map((c) => `<div class="comment-item"><strong>@${esc(profileMap.get(c.user_id)?.username || "مستخدم")}</strong>: ${esc(c.body)}</div>`).join("") || `<p class="muted">لا توجد تعليقات بعد.</p>`;
   openModal("commentsModal");
 }
 
@@ -554,27 +638,19 @@ document.getElementById("commentForm")?.addEventListener("submit", async (e) => 
   await loadFeed();
 });
 
-// Explore grid
+// Explore & Profile
 async function loadExplore() {
   const grid = document.getElementById("exploreGrid");
   if (!grid) return;
-  const { data: posts } = await supabase
-    .from("posts")
-    .select("id, image_url, caption")
-    .not("image_url", "is", null)
-    .order("created_at", { ascending: false })
-    .limit(60);
-
-  grid.innerHTML = (posts || []).map(renderTile).join("") || `<p class="muted">لا توجد وسائط في استكشاف.</p>`;
-  grid.querySelectorAll(".grid-tile").forEach((tile) => tile.addEventListener("click", () => openPostDetail(tile.dataset.pid)));
+  const { data: posts } = await supabase.from("posts").select("id, image_url, caption").not("image_url", "is", null).order("created_at", { ascending: false }).limit(60);
+  grid.innerHTML = (posts || []).map(renderTile).join("") || `<p class="muted">لا توجد وسائط.</p>`;
+  grid.querySelectorAll(".grid-tile").forEach((t) => t.addEventListener("click", () => openPostDetail(t.dataset.pid)));
 }
 
-// Profile tab
 async function loadProfile() {
   const header = document.getElementById("profileHeader");
   const grid = document.getElementById("profileGrid");
   if (!header || !grid) return;
-
   if (!currentUser) {
     header.innerHTML = `<p class="muted">سجّل الدخول لعرض ملفك الشخصي.</p><button type="button" class="btn-primary" id="profileLoginBtn">تسجيل الدخول</button>`;
     document.getElementById("profileLoginBtn")?.addEventListener("click", () => openModal("authModal"));
@@ -582,22 +658,22 @@ async function loadProfile() {
     return;
   }
 
-  const [{ data: profile }, { data: myPosts }, { data: savedRows }, { data: followersRows }] = await Promise.all([
+  const [{ data: profile }, { data: myPosts }, { data: savedRows }, { data: repostRows }, { data: followersRows }] = await Promise.all([
     supabase.from("profiles").select("full_name, username, bio, avatar_url").eq("id", currentUser.id).single(),
     supabase.from("posts").select("id, image_url, caption").eq("user_id", currentUser.id).order("created_at", { ascending: false }),
     supabase.from("saved_posts").select("posts(id, image_url, caption)").eq("user_id", currentUser.id),
+    supabase.from("reposts").select("posts(id, image_url, caption)").eq("user_id", currentUser.id),
     supabase.from("follows").select("follower_id").eq("following_id", currentUser.id)
   ]);
 
-  const followersCount = (followersRows || []).length;
-
+  const videosCount = (myPosts || []).filter((p) => isVideoUrl(p.image_url)).length;
   header.innerHTML = `
     <div class="profile-row">
       <img class="avatar-lg" src="${esc(profile?.avatar_url || "")}" alt="" />
       <div>
         <h3>${esc(profile?.full_name || "مستخدم")}</h3>
-        <div class="muted">@${esc(profile?.username || "")} · ${followersCount} متابع</div>
-        <p class="caption">${esc(profile?.bio || "")}</p>
+        <div class="muted">@${esc(profile?.username || "")} · ${(followersRows || []).length} متابع · ${videosCount} فيديو</div>
+        <p class="muted">${esc(profile?.bio || "")}</p>
         <button type="button" class="btn-outline" id="editProfileBtn">تعديل الملف</button>
       </div>
     </div>`;
@@ -609,9 +685,11 @@ async function loadProfile() {
     openModal("profileModal");
   });
 
-  const items = currentProfileSub === "saved" ? (savedRows || []).map((r) => r.posts).filter(Boolean) : myPosts || [];
+  let items = myPosts || [];
+  if (currentProfileSub === "saved") items = (savedRows || []).map((r) => r.posts).filter(Boolean);
+  if (currentProfileSub === "reposts") items = (repostRows || []).map((r) => r.posts).filter(Boolean);
   grid.innerHTML = items.map(renderTile).join("") || `<p class="muted">لا توجد عناصر هنا بعد.</p>`;
-  grid.querySelectorAll(".grid-tile").forEach((tile) => tile.addEventListener("click", () => openPostDetail(tile.dataset.pid)));
+  grid.querySelectorAll(".grid-tile").forEach((t) => t.addEventListener("click", () => openPostDetail(t.dataset.pid)));
 }
 
 document.getElementById("profileForm")?.addEventListener("submit", async (e) => {
@@ -627,121 +705,40 @@ document.getElementById("profileForm")?.addEventListener("submit", async (e) => 
   await loadProfile();
 });
 
-// Post detail modal
 async function openPostDetail(postId) {
-  const [{ data: post }, { data: likes }, { data: comments }] = await Promise.all([
-    supabase.from("posts").select("id, user_id, caption, image_url, created_at").eq("id", postId).single(),
-    supabase.from("likes").select("user_id").eq("post_id", postId),
-    supabase.from("comments").select("id, user_id, body, created_at").eq("post_id", postId).order("created_at", { ascending: true })
-  ]);
+  const { data: post } = await supabase.from("posts").select("id, user_id, caption, image_url, created_at").eq("id", postId).single();
   if (!post) return toast("المنشور غير متاح");
-
-  const profileMap = await fetchProfilesMap([post.user_id, ...(comments || []).map((c) => c.user_id)]);
+  const profileMap = await fetchProfilesMap([post.user_id]);
   const author = profileMap.get(post.user_id);
   const isOwner = Boolean(currentUser && post.user_id === currentUser.id);
-  const isLiked = Boolean(currentUser && (likes || []).some((l) => l.user_id === currentUser.id));
-  const shareUrl = `${SITE_URL}/?post=${post.id}`;
-  const ext = isVideoUrl(post.image_url) ? "mp4" : "jpg";
-
   document.getElementById("postModalTitle").textContent = `@${author?.username || "منشور"}`;
   document.getElementById("postModalBody").innerHTML = `
-    <div class="post-head" style="padding:0 0 10px;">
-      <div class="post-author">
-        <img class="avatar-sm" src="${esc(author?.avatar_url || "")}" alt="" />
-        <div>
-          <div style="font-weight:700;">${esc(author?.full_name || "مستخدم")}</div>
-          <div class="muted">@${esc(author?.username || "")}</div>
-        </div>
-      </div>
-      ${
-        isOwner
-          ? `<div class="owner-actions"><button type="button" class="btn-outline" id="modalEditBtn">تعديل</button><button type="button" class="btn-ghost" id="modalDeleteBtn">حذف</button></div>`
-          : ""
-      }
+    <div class="post-head">
+      <strong>@${esc(author?.username || "مستخدم")}</strong>
+      ${isOwner ? `<div class="owner-actions"><button type="button" class="btn-outline" id="modalEditBtn">تعديل</button><button type="button" class="btn-ghost" id="modalDeleteBtn">حذف</button></div>` : ""}
     </div>
-    ${renderMedia(post.image_url, "post-media", 'style="border-radius:12px;"')}
-    <div class="post-actions" style="padding:10px 0 4px;">
-      <div class="post-actions-left">
-        <button type="button" class="action-btn ${isLiked ? "liked" : ""}" id="modalLikeBtn">♥ ${(likes || []).length}</button>
-        <button type="button" class="action-btn" id="modalShareBtn">↗ مشاركة</button>
-        ${post.image_url ? `<a class="btn-ghost" href="${esc(post.image_url)}" download="instakras-${post.id}.${ext}" target="_blank" rel="noopener">⬇ تنزيل</a>` : ""}
-      </div>
-    </div>
-    <p class="caption"><strong>@${esc(author?.username || "")}</strong> ${esc(post.caption || "")}</p>
-    <div class="modal-comments">
-      <div class="comments-list">
-        ${
-          (comments || [])
-            .map((c) => {
-              const pr = profileMap.get(c.user_id);
-              return `<div class="comment-item"><strong>@${esc(pr?.username || pr?.full_name || "مستخدم")}</strong>: ${esc(c.body)}</div>`;
-            })
-            .join("") || `<p class="muted">لا توجد تعليقات بعد.</p>`
-        }
-      </div>
-      <form id="modalCommentForm" class="comment-form">
-        <input id="modalCommentInput" type="text" placeholder="أضف تعليقاً..." required />
-        <button class="btn-primary" type="submit">إرسال</button>
-      </form>
-    </div>`;
-
+    ${post.image_url ? (isVideoUrl(post.image_url) ? `<video class="post-media" src="${esc(post.image_url)}" controls playsinline></video>` : `<img class="post-media" src="${esc(post.image_url)}" alt="" />`) : ""}
+    <p>${esc(post.caption || "")}</p>`;
   openModal("postModal");
-
-  document.getElementById("modalLikeBtn").onclick = async () => {
-    if (!(await requireAuth())) return;
-    const res = isLiked
-      ? await supabase.from("likes").delete().eq("post_id", post.id).eq("user_id", currentUser.id)
-      : await supabase.from("likes").insert({ post_id: post.id, user_id: currentUser.id });
-    if (res.error) return toast("تعذر تحديث اللايك: " + res.error.message);
-    await openPostDetail(post.id);
-    await loadFeed();
-  };
-
-  document.getElementById("modalShareBtn").onclick = async () => {
-    if (navigator.share) await navigator.share({ title: "INSTAKRAS", text: post.caption || "", url: shareUrl }).catch(() => {});
-    else {
-      await navigator.clipboard?.writeText(shareUrl);
-      toast("تم نسخ رابط المنشور");
-    }
-  };
-
   if (isOwner) {
-    document.getElementById("modalEditBtn").onclick = () => {
-      editingPostId = post.id;
-      document.getElementById("editPostCaption").value = post.caption || "";
-      openModal("editPostModal");
-    };
+    document.getElementById("modalEditBtn").onclick = () => { editingPostId = post.id; document.getElementById("editPostCaption").value = post.caption || ""; openModal("editPostModal"); };
     document.getElementById("modalDeleteBtn").onclick = async () => {
-      const { error } = await supabase.from("posts").delete().eq("id", post.id).eq("user_id", currentUser.id);
-      if (error) return toast("تعذر الحذف: " + error.message);
+      await supabase.from("posts").delete().eq("id", post.id).eq("user_id", currentUser.id);
       closeModal("postModal");
       toast("تم حذف المنشور");
       await loadFeed();
       await loadProfile();
     };
   }
-
-  document.getElementById("modalCommentForm").onsubmit = async (e) => {
-    e.preventDefault();
-    if (!(await requireAuth())) return;
-    const body = document.getElementById("modalCommentInput").value.trim();
-    if (!body) return;
-    const { error } = await supabase.from("comments").insert({ post_id: post.id, user_id: currentUser.id, body });
-    if (error) return toast("تعذر إضافة التعليق: " + error.message);
-    await openPostDetail(post.id);
-    await loadFeed();
-  };
 }
 
 document.getElementById("editPostForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!editingPostId || !(await requireAuth())) return;
   const caption = document.getElementById("editPostCaption").value.trim();
-  const { error } = await supabase.from("posts").update({ caption }).eq("id", editingPostId).eq("user_id", currentUser.id);
-  if (error) return toast("تعذر التعديل: " + error.message);
+  await supabase.from("posts").update({ caption }).eq("id", editingPostId).eq("user_id", currentUser.id);
   closeModal("editPostModal");
   toast("تم تحديث المنشور");
-  await openPostDetail(editingPostId);
   await loadFeed();
   await loadProfile();
 });
