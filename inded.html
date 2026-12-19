@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INSTAKRAS</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">INSTAKRAS</div>
+      <div class="topbar-actions">
+        <button id="openCreateBtn" class="icon-btn" type="button" title="نشر جديد">+</button>
+        <button id="openAuthBtn" class="btn-outline" type="button">دخول</button>
+        <button id="logoutBtn" class="btn-ghost hidden" type="button">خروج</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Feed Tab -->
+    <section id="tab-feed" class="tab-panel active">
+      <div class="feed-switcher">
+        <button class="chip active" data-feed="all" type="button">الكل</button>
+        <button class="chip" data-feed="following" type="button">المتابَعون</button>
+        <button class="chip" data-feed="interests" type="button">اهتماماتي</button>
+      </div>
+
+      <div id="interestsBar" class="interests-bar hidden">
+        <form id="addHashtagForm" class="hashtag-form">
+          <input id="hashtagInput" type="text" placeholder="أضف هاشتاغ مفضل مثل #تصميم" />
+          <button class="btn-outline" type="submit">حفظ</button>
+        </form>
+        <div id="favoriteTagsList" class="tags-row"></div>
+      </div>
+
+      <div id="feedList" class="feed-list"></div>
+    </section>
+
+    <!-- Explore Tab -->
+    <section id="tab-explore" class="tab-panel hidden">
+      <div id="exploreGrid" class="explore-grid"></div>
+    </section>
+
+    <!-- Profile Tab -->
+    <section id="tab-profile" class="tab-panel hidden">
+      <div id="profileHeader" class="profile-header"></div>
+      <div class="profile-tabs">
+        <button class="tab-sub active" data-sub="posts" type="button">المنشورات</button>
+        <button class="tab-sub" data-sub="saved" type="button">المحفوظات</button>
+      </div>
+      <div id="profileGrid" class="profile-grid"></div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="tab-feed" type="button">الرئيسية</button>
+    <button class="nav-btn" data-tab="tab-explore" type="button">استكشاف</button>
+    <button class="nav-btn" data-tab="tab-profile" type="button">حسابي</button>
+  </nav>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>تسجيل الدخول / إنشاء حساب</h3>
+        <button class="close-btn" type="button" data-close="authModal">✕</button>
+      </div>
+      <form id="authForm">
+        <input id="authEmail" type="email" placeholder="البريد الإلكتروني" required />
+        <input id="authPassword" type="password" placeholder="كلمة المرور (6 أحرف على الأقل)" minlength="6" required />
+        <div class="owner-actions">
+          <button class="btn-primary full" type="submit" id="loginSubmitBtn">دخول</button>
+          <button class="btn-outline full" type="button" id="signupBtn">حساب جديد</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Create Post Modal -->
+  <div id="createModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>منشور جديد (صور وفيديوهات)</h3>
+        <button class="close-btn" type="button" data-close="createModal">✕</button>
+      </div>
+      <form id="createPostForm">
+        <input id="postFileInput" type="file" accept="image/*,video/*" />
+        <input id="postImageUrl" type="url" placeholder="أو ضع رابط صورة أو فيديو مباشر (اختياري)" />
+        <textarea id="postCaption" rows="3" placeholder="اكتب وصفاً أو هاشتاغات..."></textarea>
+        <button class="btn-primary full" type="submit">نشر</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Comments Modal -->
+  <div id="commentsModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>التعليقات</h3>
+        <button class="close-btn" type="button" data-close="commentsModal">✕</button>
+      </div>
+      <div id="commentsList" class="comments-list"></div>
+      <form id="commentForm" class="comment-form">
+        <input id="commentInput" type="text" placeholder="أضف تعليقاً..." required />
+        <button type="submit" class="btn-primary">إرسال</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Edit Profile Modal -->
+  <div id="profileModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>تعديل الملف الشخصي</h3>
+        <button class="close-btn" type="button" data-close="profileModal">✕</button>
+      </div>
+      <form id="profileForm">
+        <input id="editName" type="text" placeholder="الاسم الكامل" required />
+        <input id="editUsername" type="text" placeholder="اسم المستخدم" required />
+        <textarea id="editBio" rows="3" placeholder="نبذة تعريفية..."></textarea>
+        <button type="submit" class="btn-primary full">حفظ التغييرات</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Post Detail Modal -->
+  <div id="postModal" class="modal hidden">
+    <div class="modal-card post-modal-card">
+      <div class="modal-head">
+        <h3 id="postModalTitle">المنشور</h3>
+        <button class="close-btn" type="button" data-close="postModal">✕</button>
+      </div>
+      <div id="postModalBody" class="post-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Edit Post Modal -->
+  <div id="editPostModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>تعديل المنشور</h3>
+        <button class="close-btn" type="button" data-close="editPostModal">✕</button>
+      </div>
+      <form id="editPostForm">
+        <textarea id="editPostCaption" rows="4" placeholder="عدّل الوصف والهاشتاغات..."></textarea>
+        <button class="btn-primary full" type="submit">حفظ التعديل</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,10 +1,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 window.addEventListener("error", (e) => {
-  alert("JS Error: " + e.message + " @ " + e.lineno);
+  console.error("JS Error:", e.message, e.filename, e.lineno);
 });
 window.addEventListener("unhandledrejection", (e) => {
-  alert("Promise Error: " + (e.reason?.message || e.reason));
+  console.error("Promise Error:", e.reason);
 });
 
 const SUPABASE_URL = "https://ucdadyhxdvlhnujzmzpv.supabase.co";
@@ -28,6 +28,28 @@ function esc(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+function isVideoUrl(url) {
+  return /\.(mp4|webm|ogg|mov|m4v)(\?|#|$)/i.test(String(url || ""));
+}
+
+function renderMedia(url, className = "post-media", extraAttrs = "") {
+  if (!url) return "";
+  if (isVideoUrl(url)) {
+    return `<video class="${className}" src="${esc(url)}" controls playsinline preload="metadata" ${extraAttrs}></video>`;
+  }
+  return `<img class="${className}" src="${esc(url)}" alt="" loading="lazy" ${extraAttrs} />`;
+}
+
+function renderTile(post) {
+  if (post.image_url && isVideoUrl(post.image_url)) {
+    return `<div class="grid-tile" data-pid="${esc(post.id)}"><span class="video-badge">▶ فيديو</span><video src="${esc(post.image_url)}" muted playsinline preload="metadata"></video></div>`;
+  }
+  if (post.image_url) {
+    return `<div class="grid-tile" data-pid="${esc(post.id)}"><img src="${esc(post.image_url)}" alt="" loading="lazy" /></div>`;
+  }
+  return `<div class="grid-tile text-tile" data-pid="${esc(post.id)}">${esc(post.caption || "منشور")}</div>`;
 }
 
 function toast(message) {
@@ -68,6 +90,17 @@ function extractTags(text) {
   return [...new Set(matches.map((t) => t.toLowerCase()))];
 }
 
+async function fetchProfilesMap(userIds) {
+  const ids = [...new Set((userIds || []).filter(Boolean))];
+  if (!ids.length) return new Map();
+  const { data } = await supabase
+    .from("profiles")
+    .select("id, full_name, username, avatar_url")
+    .in("id", ids);
+  return new Map((data || []).map((p) => [p.id, p]));
+}
+
+// Close buttons & backdrop click
 document.querySelectorAll("[data-close]").forEach((btn) => {
   btn.addEventListener("click", () => closeModal(btn.dataset.close));
 });
@@ -78,6 +111,7 @@ document.querySelectorAll(".modal").forEach((modal) => {
   });
 });
 
+// Bottom navigation
 document.querySelectorAll(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const targetTab = btn.dataset.tab;
@@ -86,12 +120,14 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
       panel.classList.toggle("hidden", panel.id !== targetTab);
       panel.classList.toggle("active", panel.id === targetTab);
     });
+
     if (targetTab === "tab-feed") await loadFeed();
     if (targetTab === "tab-explore") await loadExplore();
     if (targetTab === "tab-profile") await loadProfile();
   });
 });
 
+// Topbar actions
 document.getElementById("openCreateBtn")?.addEventListener("click", () => {
   if (!requireAuth()) return;
   openModal("createModal");
@@ -109,6 +145,7 @@ document.getElementById("logoutBtn")?.addEventListener("click", async () => {
   await initApp();
 });
 
+// Auth form
 document.getElementById("authForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const email = document.getElementById("authEmail").value.trim();
@@ -141,6 +178,7 @@ document.getElementById("signupBtn")?.addEventListener("click", async () => {
   }
 });
 
+// Feed chips
 document.querySelectorAll(".chip[data-feed]").forEach((chip) => {
   chip.addEventListener("click", async () => {
     document.querySelectorAll(".chip[data-feed]").forEach((c) => c.classList.toggle("active", c === chip));
@@ -150,6 +188,7 @@ document.querySelectorAll(".chip[data-feed]").forEach((chip) => {
   });
 });
 
+// Profile sub-tabs
 document.querySelectorAll(".tab-sub").forEach((btn) => {
   btn.addEventListener("click", async () => {
     document.querySelectorAll(".tab-sub").forEach((b) => b.classList.toggle("active", b === btn));
@@ -158,6 +197,7 @@ document.querySelectorAll(".tab-sub").forEach((btn) => {
   });
 });
 
+// Favorite hashtags
 async function loadFavoriteTags() {
   if (!currentUser) {
     favoriteTags = [];
@@ -230,9 +270,11 @@ document.getElementById("addHashtagForm")?.addEventListener("submit", async (e) 
   await loadFeed();
 });
 
+// Create post (image or video)
 document.getElementById("createPostForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const submitBtn = e.target.querySelector('button[type="submit"]');
+
   const { data: { session } } = await supabase.auth.getSession();
   currentUser = session?.user || null;
   updateAuthUI();
@@ -242,25 +284,37 @@ document.getElementById("createPostForm")?.addEventListener("submit", async (e) 
   let imageUrl = document.getElementById("postImageUrl").value.trim() || null;
   const caption = document.getElementById("postCaption").value.trim();
 
-  if (!file && !imageUrl && !caption) return toast("أضف صورة أو وصفاً للنشر");
+  if (!file && !imageUrl && !caption) return toast("أضف صورة أو فيديو أو وصفاً للنشر");
 
   try {
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = "جاري النشر...";
+      submitBtn.textContent = "جاري الرفع والنشر...";
     }
+
     if (file) {
-      const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+      const isVid = file.type.startsWith("video/");
+      const defaultExt = isVid ? "mp4" : "jpg";
+      const ext = (file.name.split(".").pop() || defaultExt).toLowerCase().replace(/[^a-z0-9]/g, "") || defaultExt;
       const path = `${currentUser.id}/${Date.now()}.${ext}`;
       const { error: upErr } = await supabase.storage
         .from("posts-media")
-        .upload(path, file, { contentType: file.type || "image/jpeg", upsert: false });
-      if (upErr) return toast("فشل رفع الصورة: " + upErr.message);
+        .upload(path, file, { contentType: file.type || (isVid ? "video/mp4" : "image/jpeg"), upsert: false });
+
+      if (upErr) return toast("فشل رفع الملف: " + upErr.message);
+
       const { data: pub } = supabase.storage.from("posts-media").getPublicUrl(path);
       imageUrl = pub.publicUrl;
     }
-    const { error } = await supabase.from("posts").insert({ user_id: currentUser.id, caption, image_url: imageUrl });
+
+    const { error } = await supabase.from("posts").insert({
+      user_id: currentUser.id,
+      caption,
+      image_url: imageUrl
+    });
+
     if (error) return toast("فشل النشر: " + error.message);
+
     e.target.reset();
     closeModal("createModal");
     toast("تم نشر المنشور");
@@ -276,6 +330,7 @@ document.getElementById("createPostForm")?.addEventListener("submit", async (e) 
   }
 });
 
+// Load feed
 async function loadFeed() {
   document.getElementById("interestsBar")?.classList.toggle("hidden", currentFeedMode !== "interests");
   const list = document.getElementById("feedList");
@@ -283,7 +338,7 @@ async function loadFeed() {
 
   const { data: posts, error } = await supabase
     .from("posts")
-    .select("id, user_id, caption, image_url, created_at, profiles(full_name, username, avatar_url)")
+    .select("id, user_id, caption, image_url, created_at")
     .order("created_at", { ascending: false })
     .limit(50);
 
@@ -313,7 +368,8 @@ async function loadFeed() {
   }
 
   const postIds = filtered.map((p) => p.id);
-  const [{ data: likes }, { data: comments }, { data: saved }] = await Promise.all([
+  const [profileMap, { data: likes }, { data: comments }, { data: saved }] = await Promise.all([
+    fetchProfilesMap(filtered.map((p) => p.user_id)),
     supabase.from("likes").select("post_id, user_id").in("post_id", postIds),
     supabase.from("comments").select("post_id").in("post_id", postIds),
     currentUser
@@ -334,20 +390,21 @@ async function loadFeed() {
 
   list.innerHTML = filtered
     .map((p) => {
-      const authorName = p.profiles?.full_name || "مستخدم";
-      const username = p.profiles?.username || "user";
+      const author = profileMap.get(p.user_id);
+      const authorName = author?.full_name || "مستخدم";
+      const username = author?.username || "user";
       return `
         <article class="post-card" data-pid="${esc(p.id)}">
           <div class="post-head">
             <div class="post-author">
-              <img class="avatar-sm" src="${esc(p.profiles?.avatar_url || "")}" alt="" />
+              <img class="avatar-sm" src="${esc(author?.avatar_url || "")}" alt="" />
               <div>
                 <div style="font-weight:700;">${esc(authorName)}</div>
                 <div class="muted">@${esc(username)}</div>
               </div>
             </div>
           </div>
-          ${p.image_url ? `<img class="post-media open-post-trigger" data-pid="${esc(p.id)}" src="${esc(p.image_url)}" alt="" />` : ""}
+          ${renderMedia(p.image_url, "post-media", `data-pid="${esc(p.id)}"`)}
           <div class="post-actions">
             <div class="post-actions-left">
               <button type="button" class="action-btn like-btn ${likedByMe.has(p.id) ? "liked" : ""}" data-pid="${esc(p.id)}">♥ ${likeMap.get(p.id) || 0}</button>
@@ -384,18 +441,23 @@ async function loadFeed() {
   list.querySelectorAll(".comment-btn").forEach((btn) => btn.addEventListener("click", () => openCommentsModal(btn.dataset.pid)));
 }
 
+// Comments modal
 async function openCommentsModal(postId) {
   activeCommentsPostId = postId;
   const box = document.getElementById("commentsList");
   const { data } = await supabase
     .from("comments")
-    .select("id, body, created_at, profiles(username, full_name)")
+    .select("id, user_id, body, created_at")
     .eq("post_id", postId)
     .order("created_at", { ascending: true });
 
+  const profileMap = await fetchProfilesMap((data || []).map((c) => c.user_id));
   box.innerHTML =
     (data || [])
-      .map((c) => `<div class="comment-item"><strong>@${esc(c.profiles?.username || c.profiles?.full_name || "مستخدم")}</strong>: ${esc(c.body)}</div>`)
+      .map((c) => {
+        const pr = profileMap.get(c.user_id);
+        return `<div class="comment-item"><strong>@${esc(pr?.username || pr?.full_name || "مستخدم")}</strong>: ${esc(c.body)}</div>`;
+      })
       .join("") || `<p class="muted">لا توجد تعليقات بعد.</p>`;
   openModal("commentsModal");
 }
@@ -413,6 +475,7 @@ document.getElementById("commentForm")?.addEventListener("submit", async (e) => 
   await loadFeed();
 });
 
+// Explore grid
 async function loadExplore() {
   const grid = document.getElementById("exploreGrid");
   if (!grid) return;
@@ -423,13 +486,11 @@ async function loadExplore() {
     .order("created_at", { ascending: false })
     .limit(60);
 
-  grid.innerHTML =
-    (posts || [])
-      .map((p) => `<div class="grid-tile" data-pid="${esc(p.id)}"><img src="${esc(p.image_url)}" alt="" /></div>`)
-      .join("") || `<p class="muted">لا توجد صور في استكشاف.</p>`;
+  grid.innerHTML = (posts || []).map(renderTile).join("") || `<p class="muted">لا توجد وسائط في استكشاف.</p>`;
   grid.querySelectorAll(".grid-tile").forEach((tile) => tile.addEventListener("click", () => openPostDetail(tile.dataset.pid)));
 }
 
+// Profile tab
 async function loadProfile() {
   const header = document.getElementById("profileHeader");
   const grid = document.getElementById("profileGrid");
@@ -467,14 +528,7 @@ async function loadProfile() {
   });
 
   const items = currentProfileSub === "saved" ? (savedRows || []).map((r) => r.posts).filter(Boolean) : myPosts || [];
-  grid.innerHTML =
-    items
-      .map((p) =>
-        p.image_url
-          ? `<div class="grid-tile" data-pid="${esc(p.id)}"><img src="${esc(p.image_url)}" alt="" /></div>`
-          : `<div class="grid-tile text-tile" data-pid="${esc(p.id)}">${esc(p.caption || "منشور")}</div>`
-      )
-      .join("") || `<p class="muted">لا توجد عناصر هنا بعد.</p>`;
+  grid.innerHTML = items.map(renderTile).join("") || `<p class="muted">لا توجد عناصر هنا بعد.</p>`;
   grid.querySelectorAll(".grid-tile").forEach((tile) => tile.addEventListener("click", () => openPostDetail(tile.dataset.pid)));
 }
 
@@ -491,30 +545,30 @@ document.getElementById("profileForm")?.addEventListener("submit", async (e) => 
   await loadProfile();
 });
 
+// Post detail modal
 async function openPostDetail(postId) {
   const [{ data: post }, { data: likes }, { data: comments }] = await Promise.all([
-    supabase
-      .from("posts")
-      .select("id, user_id, caption, image_url, created_at, profiles(full_name, username, avatar_url)")
-      .eq("id", postId)
-      .single(),
+    supabase.from("posts").select("id, user_id, caption, image_url, created_at").eq("id", postId).single(),
     supabase.from("likes").select("user_id").eq("post_id", postId),
-    supabase.from("comments").select("id, body, created_at, profiles(username, full_name)").eq("post_id", postId).order("created_at", { ascending: true })
+    supabase.from("comments").select("id, user_id, body, created_at").eq("post_id", postId).order("created_at", { ascending: true })
   ]);
   if (!post) return toast("المنشور غير متاح");
 
+  const profileMap = await fetchProfilesMap([post.user_id, ...(comments || []).map((c) => c.user_id)]);
+  const author = profileMap.get(post.user_id);
   const isOwner = Boolean(currentUser && post.user_id === currentUser.id);
   const isLiked = Boolean(currentUser && (likes || []).some((l) => l.user_id === currentUser.id));
   const shareUrl = `${SITE_URL}/?post=${post.id}`;
+  const ext = isVideoUrl(post.image_url) ? "mp4" : "jpg";
 
-  document.getElementById("postModalTitle").textContent = `@${post.profiles?.username || "منشور"}`;
+  document.getElementById("postModalTitle").textContent = `@${author?.username || "منشور"}`;
   document.getElementById("postModalBody").innerHTML = `
-    <div class="post-head" style" style="padding:0 0 10px;">
+    <div class="post-head" style="padding:0 0 10px;">
       <div class="post-author">
-        <img class="avatar-sm" src="${esc(post.profiles?.avatar_url || "")}" alt="" />
+        <img class="avatar-sm" src="${esc(author?.avatar_url || "")}" alt="" />
         <div>
-          <div style="font-weight:700;">${esc(post.profiles?.full_name || "مستخدم")}</div>
-          <div class="muted">@${esc(post.profiles?.username || "")}</div>
+          <div style="font-weight:700;">${esc(author?.full_name || "مستخدم")}</div>
+          <div class="muted">@${esc(author?.username || "")}</div>
         </div>
       </div>
       ${
@@ -523,20 +577,23 @@ async function openPostDetail(postId) {
           : ""
       }
     </div>
-    ${post.image_url ? `<img class="post-media" src="${esc(post.image_url)}" alt="" style="border-radius:12px;" />` : ""}
+    ${renderMedia(post.image_url, "post-media", 'style="border-radius:12px;"')}
     <div class="post-actions" style="padding:10px 0 4px;">
       <div class="post-actions-left">
         <button type="button" class="action-btn ${isLiked ? "liked" : ""}" id="modalLikeBtn">♥ ${(likes || []).length}</button>
         <button type="button" class="action-btn" id="modalShareBtn">↗ مشاركة</button>
-        ${post.image_url ? `<a class="btn-ghost" href="${esc(post.image_url)}" download="instakras-${post.id}.jpg" target="_blank" rel="noopener">⬇ تنزيل</a>` : ""}
+        ${post.image_url ? `<a class="btn-ghost" href="${esc(post.image_url)}" download="instakras-${post.id}.${ext}" target="_blank" rel="noopener">⬇ تنزيل</a>` : ""}
       </div>
     </div>
-    <p class="caption"><strong>@${esc(post.profiles?.username || "")}</strong> ${esc(post.caption || "")}</p>
+    <p class="caption"><strong>@${esc(author?.username || "")}</strong> ${esc(post.caption || "")}</p>
     <div class="modal-comments">
       <div class="comments-list">
         ${
           (comments || [])
-            .map((c) => `<div class="comment-item"><strong>@${esc(c.profiles?.username || c.profiles?.full_name || "مستخدم")}</strong>: ${esc(c.body)}</div>`)
+            .map((c) => {
+              const pr = profileMap.get(c.user_id);
+              return `<div class="comment-item"><strong>@${esc(pr?.username || pr?.full_name || "مستخدم")}</strong>: ${esc(c.body)}</div>`;
+            })
             .join("") || `<p class="muted">لا توجد تعليقات بعد.</p>`
         }
       </div>
