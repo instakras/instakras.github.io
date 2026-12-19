@@ -78,8 +78,17 @@ function updateAuthUI() {
   logoutBtn?.classList.toggle("hidden", !currentUser);
 }
 
-function requireAuth() {
-  if (currentUser) return true;
+async function ensureUser() {
+  if (currentUser) return currentUser;
+  const { data: { session } } = await supabase.auth.getSession();
+  currentUser = session?.user || null;
+  updateAuthUI();
+  return currentUser;
+}
+
+async function requireAuth() {
+  const user = await ensureUser();
+  if (user) return true;
   toast("سجّل الدخول أولاً");
   openModal("authModal");
   return false;
@@ -98,6 +107,39 @@ async function fetchProfilesMap(userIds) {
     .select("id, full_name, username, avatar_url")
     .in("id", ids);
   return new Map((data || []).map((p) => [p.id, p]));
+}
+
+async function toggleFollow(targetUserId) {
+  if (!(await requireAuth())) return;
+  if (!targetUserId || targetUserId === currentUser.id) return;
+
+  const { data: existing, error: selErr } = await supabase
+    .from("follows")
+    .select("follower_id")
+    .eq("follower_id", currentUser.id)
+    .eq("following_id", targetUserId)
+    .maybeSingle();
+
+  if (selErr) return toast("تعذر التحقق من المتابعة: " + selErr.message);
+
+  if (existing) {
+    const { error } = await supabase
+      .from("follows")
+      .delete()
+      .eq("follower_id", currentUser.id)
+      .eq("following_id", targetUserId);
+    if (error) return toast("تعذر إلغاء المتابعة: " + error.message);
+    toast("تم إلغاء المتابعة");
+  } else {
+    const { error } = await supabase
+      .from("follows")
+      .insert({ follower_id: currentUser.id, following_id: targetUserId });
+    if (error) return toast("تعذر المتابعة: " + error.message);
+    toast("تمت المتابعة");
+  }
+
+  await loadFeed();
+  await loadProfile();
 }
 
 // Close buttons & backdrop click
@@ -128,8 +170,8 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
 });
 
 // Topbar actions
-document.getElementById("openCreateBtn")?.addEventListener("click", () => {
-  if (!requireAuth()) return;
+document.getElementById("openCreateBtn")?.addEventListener("click", async () => {
+  if (!(await requireAuth())) return;
   openModal("createModal");
 });
 
@@ -231,7 +273,7 @@ function renderFavoriteTags() {
   box.querySelectorAll(".tag-pill").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const tag = btn.dataset.tag;
-      if (!requireAuth()) return;
+      if (!(await requireAuth())) return;
       if (activeTagFilter === tag) {
         activeTagFilter = null;
         renderFavoriteTags();
@@ -254,7 +296,7 @@ function renderFavoriteTags() {
 
 document.getElementById("addHashtagForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!requireAuth()) return;
+  if (!(await requireAuth())) return;
   const input = document.getElementById("hashtagInput");
   let tag = (input?.value || "").trim().toLowerCase();
   if (!tag) return;
@@ -274,11 +316,7 @@ document.getElementById("addHashtagForm")?.addEventListener("submit", async (e) 
 document.getElementById("createPostForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const submitBtn = e.target.querySelector('button[type="submit"]');
-
-  const { data: { session } } = await supabase.auth.getSession();
-  currentUser = session?.user || null;
-  updateAuthUI();
-  if (!requireAuth()) return;
+  if (!(await requireAuth())) return;
 
   const file = document.getElementById("postFileInput").files[0];
   let imageUrl = document.getElementById("postImageUrl").value.trim() || null;
@@ -367,13 +405,18 @@ async function loadFeed() {
     return;
   }
 
+  const authorIds = [...new Set(filtered.map((p) => p.user_id).filter(Boolean))];
   const postIds = filtered.map((p) => p.id);
-  const [profileMap, { data: likes }, { data: comments }, { data: saved }] = await Promise.all([
-    fetchProfilesMap(filtered.map((p) => p.user_id)),
+
+  const [profileMap, { data: likes }, { data: comments }, { data: saved }, { data: allFollows }] = await Promise.all([
+    fetchProfilesMap(authorIds),
     supabase.from("likes").select("post_id, user_id").in("post_id", postIds),
     supabase.from("comments").select("post_id").in("post_id", postIds),
     currentUser
       ? supabase.from("saved_posts").select("post_id").eq("user_id", currentUser.id).in("post_id", postIds)
+      : Promise.resolve({ data: [] }),
+    authorIds.length
+      ? supabase.from("follows").select("follower_id, following_id").in("following_id", authorIds)
       : Promise.resolve({ data: [] })
   ]);
 
@@ -388,11 +431,22 @@ async function loadFeed() {
   (comments || []).forEach((c) => commentMap.set(c.post_id, (commentMap.get(c.post_id) || 0) + 1));
   const savedSet = new Set((saved || []).map((s) => s.post_id));
 
+  const followerCountMap = new Map();
+  const followingSet = new Set();
+  (allFollows || []).forEach((f) => {
+    followerCountMap.set(f.following_id, (followerCountMap.get(f.following_id) || 0) + 1);
+    if (currentUser && f.follower_id === currentUser.id) followingSet.add(f.following_id);
+  });
+
   list.innerHTML = filtered
     .map((p) => {
       const author = profileMap.get(p.user_id);
       const authorName = author?.full_name || "مستخدم";
       const username = author?.username || "user";
+      const isSelf = Boolean(currentUser && p.user_id === currentUser.id);
+      const isFollowing = followingSet.has(p.user_id);
+      const followersCount = followerCountMap.get(p.user_id) || 0;
+
       return `
         <article class="post-card" data-pid="${esc(p.id)}">
           <div class="post-head">
@@ -400,9 +454,14 @@ async function loadFeed() {
               <img class="avatar-sm" src="${esc(author?.avatar_url || "")}" alt="" />
               <div>
                 <div style="font-weight:700;">${esc(authorName)}</div>
-                <div class="muted">@${esc(username)}</div>
+                <div class="muted">@${esc(username)} · ${followersCount} متابع</div>
               </div>
             </div>
+            ${
+              !isSelf
+                ? `<button type="button" class="follow-btn ${isFollowing ? "following" : ""}" data-uid="${esc(p.user_id)}">${isFollowing ? "متابَع" : "متابعة"}</button>`
+                : ""
+            }
           </div>
           ${renderMedia(p.image_url, "post-media", `data-pid="${esc(p.id)}"`)}
           <div class="post-actions">
@@ -418,26 +477,40 @@ async function loadFeed() {
     })
     .join("");
 
+  list.querySelectorAll(".follow-btn").forEach((btn) =>
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      await toggleFollow(btn.dataset.uid);
+    })
+  );
+
   list.querySelectorAll(".open-post-trigger").forEach((el) => el.addEventListener("click", () => openPostDetail(el.dataset.pid)));
+
   list.querySelectorAll(".like-btn").forEach((btn) =>
     btn.addEventListener("click", async () => {
-      if (!requireAuth()) return;
+      if (!(await requireAuth())) return;
       const pid = btn.dataset.pid;
-      if (likedByMe.has(pid)) await supabase.from("likes").delete().eq("post_id", pid).eq("user_id", currentUser.id);
-      else await supabase.from("likes").insert({ post_id: pid, user_id: currentUser.id });
+      const res = likedByMe.has(pid)
+        ? await supabase.from("likes").delete().eq("post_id", pid).eq("user_id", currentUser.id)
+        : await supabase.from("likes").insert({ post_id: pid, user_id: currentUser.id });
+      if (res.error) return toast("تعذر تحديث اللايك: " + res.error.message);
       await loadFeed();
     })
   );
+
   list.querySelectorAll(".save-btn").forEach((btn) =>
     btn.addEventListener("click", async () => {
-      if (!requireAuth()) return;
+      if (!(await requireAuth())) return;
       const pid = btn.dataset.pid;
-      if (savedSet.has(pid)) await supabase.from("saved_posts").delete().eq("post_id", pid).eq("user_id", currentUser.id);
-      else await supabase.from("saved_posts").insert({ post_id: pid, user_id: currentUser.id });
+      const res = savedSet.has(pid)
+        ? await supabase.from("saved_posts").delete().eq("post_id", pid).eq("user_id", currentUser.id)
+        : await supabase.from("saved_posts").insert({ post_id: pid, user_id: currentUser.id });
+      if (res.error) return toast("تعذر الحفظ: " + res.error.message);
       await loadFeed();
       await loadProfile();
     })
   );
+
   list.querySelectorAll(".comment-btn").forEach((btn) => btn.addEventListener("click", () => openCommentsModal(btn.dataset.pid)));
 }
 
@@ -445,11 +518,17 @@ async function loadFeed() {
 async function openCommentsModal(postId) {
   activeCommentsPostId = postId;
   const box = document.getElementById("commentsList");
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("comments")
     .select("id, user_id, body, created_at")
     .eq("post_id", postId)
     .order("created_at", { ascending: true });
+
+  if (error) {
+    box.innerHTML = `<p class="muted">تعذر تحميل التعليقات: ${esc(error.message)}</p>`;
+    openModal("commentsModal");
+    return;
+  }
 
   const profileMap = await fetchProfilesMap((data || []).map((c) => c.user_id));
   box.innerHTML =
@@ -464,12 +543,12 @@ async function openCommentsModal(postId) {
 
 document.getElementById("commentForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!activeCommentsPostId || !requireAuth()) return;
+  if (!activeCommentsPostId || !(await requireAuth())) return;
   const input = document.getElementById("commentInput");
   const body = input.value.trim();
   if (!body) return;
   const { error } = await supabase.from("comments").insert({ post_id: activeCommentsPostId, user_id: currentUser.id, body });
-  if (error) return toast(error.message);
+  if (error) return toast("تعذر إضافة التعليق: " + error.message);
   input.value = "";
   await openCommentsModal(activeCommentsPostId);
   await loadFeed();
@@ -503,18 +582,21 @@ async function loadProfile() {
     return;
   }
 
-  const [{ data: profile }, { data: myPosts }, { data: savedRows }] = await Promise.all([
+  const [{ data: profile }, { data: myPosts }, { data: savedRows }, { data: followersRows }] = await Promise.all([
     supabase.from("profiles").select("full_name, username, bio, avatar_url").eq("id", currentUser.id).single(),
     supabase.from("posts").select("id, image_url, caption").eq("user_id", currentUser.id).order("created_at", { ascending: false }),
-    supabase.from("saved_posts").select("posts(id, image_url, caption)").eq("user_id", currentUser.id)
+    supabase.from("saved_posts").select("posts(id, image_url, caption)").eq("user_id", currentUser.id),
+    supabase.from("follows").select("follower_id").eq("following_id", currentUser.id)
   ]);
+
+  const followersCount = (followersRows || []).length;
 
   header.innerHTML = `
     <div class="profile-row">
       <img class="avatar-lg" src="${esc(profile?.avatar_url || "")}" alt="" />
       <div>
         <h3>${esc(profile?.full_name || "مستخدم")}</h3>
-        <div class="muted">@${esc(profile?.username || "")}</div>
+        <div class="muted">@${esc(profile?.username || "")} · ${followersCount} متابع</div>
         <p class="caption">${esc(profile?.bio || "")}</p>
         <button type="button" class="btn-outline" id="editProfileBtn">تعديل الملف</button>
       </div>
@@ -534,7 +616,7 @@ async function loadProfile() {
 
 document.getElementById("profileForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!requireAuth()) return;
+  if (!(await requireAuth())) return;
   const full_name = document.getElementById("editName").value.trim();
   const username = document.getElementById("editUsername").value.trim();
   const bio = document.getElementById("editBio").value.trim();
@@ -606,9 +688,11 @@ async function openPostDetail(postId) {
   openModal("postModal");
 
   document.getElementById("modalLikeBtn").onclick = async () => {
-    if (!requireAuth()) return;
-    if (isLiked) await supabase.from("likes").delete().eq("post_id", post.id).eq("user_id", currentUser.id);
-    else await supabase.from("likes").insert({ post_id: post.id, user_id: currentUser.id });
+    if (!(await requireAuth())) return;
+    const res = isLiked
+      ? await supabase.from("likes").delete().eq("post_id", post.id).eq("user_id", currentUser.id)
+      : await supabase.from("likes").insert({ post_id: post.id, user_id: currentUser.id });
+    if (res.error) return toast("تعذر تحديث اللايك: " + res.error.message);
     await openPostDetail(post.id);
     await loadFeed();
   };
@@ -639,11 +723,11 @@ async function openPostDetail(postId) {
 
   document.getElementById("modalCommentForm").onsubmit = async (e) => {
     e.preventDefault();
-    if (!requireAuth()) return;
+    if (!(await requireAuth())) return;
     const body = document.getElementById("modalCommentInput").value.trim();
     if (!body) return;
     const { error } = await supabase.from("comments").insert({ post_id: post.id, user_id: currentUser.id, body });
-    if (error) return toast(error.message);
+    if (error) return toast("تعذر إضافة التعليق: " + error.message);
     await openPostDetail(post.id);
     await loadFeed();
   };
@@ -651,7 +735,7 @@ async function openPostDetail(postId) {
 
 document.getElementById("editPostForm")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!editingPostId || !requireAuth()) return;
+  if (!editingPostId || !(await requireAuth())) return;
   const caption = document.getElementById("editPostCaption").value.trim();
   const { error } = await supabase.from("posts").update({ caption }).eq("id", editingPostId).eq("user_id", currentUser.id);
   if (error) return toast("تعذر التعديل: " + error.message);

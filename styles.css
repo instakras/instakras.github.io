@@ -60,6 +60,21 @@ button { font-family: inherit; cursor: pointer; border: 0; border-radius: 10px; 
 .icon-btn { width: 36px; height: 36px; background: var(--surface-2); color: var(--text); font-size: 1.25rem; }
 .full { width: 100%; }
 
+/* Follow button */
+.follow-btn {
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 999px;
+}
+.follow-btn.following {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
 /* Feed switcher */
 .feed-switcher { display: flex; gap: 8px; margin-bottom: 14px; }
 .chip { padding: 7px 14px; background: var(--surface); color: var(--muted); border: 1px solid var(--border); font-weight: 600; }
